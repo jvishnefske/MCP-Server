@@ -9,7 +9,7 @@ the door clients and a Wild Apricot membership sync that runs as background jobs
 - `src/mcp/`: Flask application (`create_app`), blueprints per area, `auth/` for sign-in
   (Flask-Login; replaces the yanked Flask-User package; bcrypt hashes are unchanged).
 - `src/mcp/clients/protocol.py`: door-client protocol parsing (HTTP verify + `/clients/socket`).
-- `src/mcp/device/`: the door-client API (`/api/clients/...`, `/api/logs/`, `/clients/socket`),
+- `src/mcp/device/`: the door-client API (`/api/clients/...`, `/clients/socket`; log events arrive as socket frames),
   a separate session-less app in front of which the browser app sits; see "Door clients" below.
 - `migrations/`: Alembic migrations (MySQL/MariaDB).
 - `src/tests/`: pytest suite. `fuzz/`: atheris fuzz targets.

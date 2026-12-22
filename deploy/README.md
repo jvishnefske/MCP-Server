@@ -37,7 +37,7 @@ Rolling back = re-tagging an older `sha-<commit>` image and bundle as `main` (or
 ## Units in this bundle
 
 - `MCP-Server.container`: gunicorn (gthread) on `127.0.0.1:8000`; put a TLS reverse proxy
-  in front of it. Door clients use `/api/clients/...`, `/api/logs/` and the `/clients/socket`
+  in front of it. Door clients use `/api/clients/...` and the `/clients/socket`
   websocket, each request with the client's API token (`flask clients add` / `issue-token`).
 - `MCP-Server-worker.container`: `rq worker mcp-tasks` for Wild Apricot sync jobs.
 - `MCP-Server-migrate.container`: one-shot database migrations.
