@@ -21,6 +21,6 @@ PYTHONPATH=src pipenv run python fuzz/fuzz_client_protocol.py fuzz/corpus/client
 ## CI
 
 `.github/workflows/fuzz.yml` runs every target for 60 s on pull requests and pushes to
-`main`, for 10 minutes daily, and on demand (`workflow_dispatch`, seconds per target).
+`master`, for 10 minutes daily, and on demand (`workflow_dispatch`, seconds per target).
 The corpus is cached between runs; crash inputs are uploaded as artifacts. Every crash
 is a bug: fix the code and add the input as a regression test under `src/tests/`.

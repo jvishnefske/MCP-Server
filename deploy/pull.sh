@@ -11,6 +11,8 @@ OWNER="${OWNER:-jvishnefske}"
 IMAGE="${IMAGE:-ghcr.io/jvishnefske/mcp-server}"
 ARTIFACT="${ARTIFACT:-${IMAGE}-deploy}"
 TAG="${TAG:-main}"
+# Branch whose publish workflow signs releases (the repository's default branch).
+BRANCH="${BRANCH:-master}"
 QUADLET_DIR="${QUADLET_DIR:-/etc/containers/systemd}"
 UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
 BIN_DIR="${BIN_DIR:-/usr/local/libexec/makeict}"
@@ -20,7 +22,7 @@ STATE_DIR="${STATE_DIR:-/var/lib/makeict-deploy/${REPO}}"
 #    relying on /etc/containers/policy.json for signature checks.
 PIN_DIGESTS="${PIN_DIGESTS:-1}"
 ISSUER="https://token.actions.githubusercontent.com"
-IDENTITY="https://github.com/${OWNER}/${REPO}/.github/workflows/publish.yml@refs/heads/main"
+IDENTITY="https://github.com/${OWNER}/${REPO}/.github/workflows/publish.yml@refs/heads/${BRANCH}"
 
 log() {
     printf '%s: %s\n' "${REPO}-pull" "$*" >&2

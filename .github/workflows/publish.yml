@@ -4,7 +4,7 @@ name: Publish
 # holding deploy/.  Hosts pull and verify those artifacts; they never clone the repo.
 on:
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
 permissions:

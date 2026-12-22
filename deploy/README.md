@@ -1,7 +1,7 @@
 # Deploying MCP-Server (gitless GitOps)
 
 Hosts never `git clone` this repository. Everything that runs on a host is an OCI
-artifact published by `.github/workflows/publish.yml` from `main`, and signed keylessly
+artifact published by `.github/workflows/publish.yml` from the default branch (`master`), and signed keylessly
 with cosign by that workflow's GitHub OIDC identity:
 
 | Artifact | What it is |
@@ -14,12 +14,12 @@ repository's spelling:
 
 ```
 issuer:   https://token.actions.githubusercontent.com
-identity: https://github.com/jvishnefske/MCP-Server/.github/workflows/publish.yml@refs/heads/main
+identity: https://github.com/jvishnefske/MCP-Server/.github/workflows/publish.yml@refs/heads/master
 ```
 
 ## Flow
 
-1. A change merges to `main`. `publish.yml` runs CI, builds and pushes the image,
+1. A change merges to `master`. `publish.yml` runs CI, builds and pushes the image,
    signs it by digest, then pushes `deploy/` with `oras push` and signs that by digest.
 2. On each host `MCP-Server-pull.timer` runs `pull.sh` every 15 minutes. It
    - resolves both `:main` tags to digests,
@@ -82,3 +82,10 @@ default). On a host whose Podman does support it, set `PIN_DIGESTS=0` in the pul
 the quadlets then keep `Image=...:main` with `AutoUpdate=registry`, and
 `podman-auto-update.timer` (enable it with `systemctl enable --now podman-auto-update.timer`)
 pulls new images, which the policy verifies.
+
+## Branch and tag names
+
+Releases are signed by `publish.yml` running on `master`, this repository's default branch;
+`pull.sh` checks for that branch (`BRANCH=master`). The image and bundle tag `:main` simply
+means "the current release". If the default branch is renamed to `main`, update the
+`branches:` filter in `publish.yml`, `BRANCH` in `pull.sh` and the identity in `policy.json`.
