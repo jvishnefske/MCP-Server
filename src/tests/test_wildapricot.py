@@ -89,7 +89,8 @@ def test_pull_groups_and_users(app):
         functions.pull_groups()
         assert functions.pull_users() is True
         user = User.query.filter_by(email="m@example.org").one()
-        assert user.active and user.nfc_id == "CAFE01"
+        assert user.active
+        assert user.nfc_id == "CAFE01"
         assert [g.name for g in user.groups] == ["Laser"]
         # A second pull without the group removes the membership again.
         api.contacts = [_contact()]
@@ -114,7 +115,8 @@ def test_push_users(app):
     (contact_id, data), = api.updated
     assert contact_id == 7
     values = {f["FieldName"]: f["Value"] for f in data["FieldValues"]}
-    assert values["KeyID"] == "AB12" and values["Groups"] == [{"Id": 55}]
+    assert values["KeyID"] == "AB12"
+    assert values["Groups"] == [{"Id": 55}]
 
 
 def test_wa_api_requires_key(app):

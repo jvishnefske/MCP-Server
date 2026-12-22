@@ -27,6 +27,8 @@ class TestConfig(Config):
 @pytest.fixture
 def app(tmp_path):
     class Cfg(TestConfig):
+        # A file, not ":memory:": the web app and the door-client app each open their own engine.
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{tmp_path / 'mcp.db'}"
         DATA_DIR = str(tmp_path)
         BADGE_TEMPLATE_DIR = str(tmp_path / "badges")
 
@@ -61,3 +63,8 @@ def admin_client(app, client):
     response = client.post("/login", data={"username": "admin", "password": TEST_PASSWORD})
     assert response.status_code == 302
     return client
+
+
+def bearer(token):
+    """Request headers carrying a door client's API token."""
+    return {"Authorization": f"Bearer {token}"}

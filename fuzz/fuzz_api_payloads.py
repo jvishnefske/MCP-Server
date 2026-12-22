@@ -12,23 +12,36 @@ with atheris.instrument_imports():
     from mcp.wildapricot.schemas import parse_rpc_payload, pull_request_schema, push_request_schema
 
 
+def _check_optional_text(value, limit):
+    if value is not None:
+        assert len(value) <= limit
+
+
+def _check_optional_id(value, upper=None):
+    if value is not None:
+        assert type(value) is int
+        assert value >= (0 if upper else 1)
+        if upper is not None:
+            assert value <= upper
+
+
 def _check_log(data):
     assert isinstance(data["log_level"], LogLevel)
-    assert 0 < len(data["log_type"]) <= 20 and 0 < len(data["event_type"]) <= 20
-    assert data["details"] is None or len(data["details"]) <= 1024
-    assert data["key_id"] is None or len(data["key_id"]) <= 20
+    assert 0 < len(data["log_type"]) <= 20
+    assert 0 < len(data["event_type"]) <= 20
+    _check_optional_text(data["details"], 1024)
+    _check_optional_text(data["key_id"], 20)
     for key in ("source_user_id", "target_user_id"):
-        assert data[key] is None or (type(data[key]) is int and data[key] >= 1)
+        _check_optional_id(data[key])
 
 
 def _check_rpc(data):
-    ids = data.get("user_ids")
-    assert ids is None or all(type(i) is int and i >= 1 for i in ids)
-    since = data.get("updated_since")
-    assert since is None or (type(since) is int and 0 <= since <= 36500)
+    for user_id in data.get("user_ids") or []:
+        _check_optional_id(user_id)
+    _check_optional_id(data.get("updated_since"), upper=36500)
 
 
-def test_one_input(data):
+def fuzz_one_input(data):
     if not data:
         return
     which = data[0] % 3  # first byte picks the validator, the rest is the JSON body
@@ -47,7 +60,7 @@ def test_one_input(data):
 
 
 def main():
-    atheris.Setup(sys.argv, test_one_input)
+    atheris.Setup(sys.argv, fuzz_one_input)
     atheris.Fuzz()
 
 

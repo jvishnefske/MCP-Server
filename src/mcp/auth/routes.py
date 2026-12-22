@@ -13,6 +13,8 @@ from mcp.users.models import User
 auth = Blueprint("user", __name__, template_folder="templates")
 
 RESET_SALT = "mcp-password-reset"
+HOME_ENDPOINT = "main.home"
+LOGIN_ENDPOINT = "user.login"
 
 
 def _serializer():
@@ -50,7 +52,7 @@ def _render_login(form):
 @auth.get("/login")
 def login():
     if current_user.is_authenticated:
-        return redirect(url_for("main.home"))
+        return redirect(url_for(HOME_ENDPOINT))
     return _render_login(LoginForm())
 
 
@@ -62,7 +64,7 @@ def login_submit():
         if user is not None and user.check_password(form.password.data) \
                 and login_user(user, remember=form.remember_me.data):
             target = request.args.get("next")
-            return redirect(target if is_safe_redirect(target) else url_for("main.home"))
+            return redirect(target if is_safe_redirect(target) else url_for(HOME_ENDPOINT))
         flash("Incorrect username/email and/or password.", "error")
     return _render_login(form)
 
@@ -71,16 +73,16 @@ def login_submit():
 def logout():
     logout_user()
     flash("You have signed out successfully.", "success")
-    return redirect(url_for("main.home"))
+    return redirect(url_for(HOME_ENDPOINT))
 
 
-@auth.route("/register")
+@auth.get("/register")
 def register():
     flash("Accounts are created from Wild Apricot membership records; ask an administrator for access.", "info")
-    return redirect(url_for("user.login"))
+    return redirect(url_for(LOGIN_ENDPOINT))
 
 
-@auth.route("/user/edit_user_profile")
+@auth.get("/user/edit_user_profile")
 @login_required
 def edit_user_profile():
     return redirect(url_for("users.account"))
@@ -125,7 +127,7 @@ def forgot_password_submit():
             mail.send(msg)
         # Same answer whether or not the address is known, so accounts can't be enumerated.
         flash("If that address belongs to an account, a reset email is on its way.", "info")
-        return redirect(url_for("user.login"))
+        return redirect(url_for(LOGIN_ENDPOINT))
     return render_template("auth/forgot_password.html", title="Forgot password", form=form)
 
 
@@ -153,5 +155,5 @@ def reset_password_submit(token):
         user.set_password(form.new_password.data)
         db.session.commit()
         flash("Your password has been reset; please sign in.", "success")
-        return redirect(url_for("user.login"))
+        return redirect(url_for(LOGIN_ENDPOINT))
     return render_template("auth/reset_password.html", title="Reset password", form=form)

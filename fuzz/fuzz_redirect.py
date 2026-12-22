@@ -10,7 +10,7 @@ with atheris.instrument_imports():
 BASE = "https://mcp.example.org/login"
 
 
-def test_one_input(data):
+def fuzz_one_input(data):
     try:
         target = data.decode("utf-8")
     except UnicodeDecodeError:
@@ -22,11 +22,12 @@ def test_one_input(data):
     for ch in "\t\n\r":
         browser_view = browser_view.replace(ch, "")
     resolved = urlsplit(urljoin(BASE, browser_view))
-    assert resolved.scheme == "https" and resolved.netloc == "mcp.example.org", (target, resolved)
+    assert resolved.scheme == "https", (target, resolved)
+    assert resolved.netloc == "mcp.example.org", (target, resolved)
 
 
 def main():
-    atheris.Setup(sys.argv, test_one_input)
+    atheris.Setup(sys.argv, fuzz_one_input)
     atheris.Fuzz()
 
 

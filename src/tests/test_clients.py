@@ -7,7 +7,7 @@ from mcp.clients.models import Client
 from mcp.clients.protocol import INVALID, ProtocolError, handle_message, parse_client_id, parse_nfc_id
 from mcp.groups.models import Group
 from mcp.logs.models import Log
-from tests.conftest import make_user
+from tests.conftest import bearer, make_user
 
 
 def test_parse_client_id():
@@ -50,37 +50,39 @@ def test_handle_message_ack_and_verify():
 def _door(app):
     group = Group(name="Members")
     client = Client(client_id=7, name="Front door", groups=[group])
+    token = client.issue_api_token()
     db.session.add_all([group, client])
     db.session.commit()
-    return group, client
+    return group, client, token
 
 
 def test_verify_endpoint(app, client):
-    group, _door_client = _door(app)
+    group, _door_client, token = _door(app)
     member = make_user(nfc_id="0011AA")
     group.add_user(member)
     db.session.commit()
-    assert client.get("/api/clients/7/verify/0011AA").get_json() == {"authorized": "true"}
-    assert client.get("/api/clients/7/verify/FFFF").get_json() == {"authorized": "false"}
-    assert client.get("/api/clients/8/verify/0011AA").get_json() == {"authorized": "false"}
-    assert client.get("/api/clients/x/verify/0011AA").status_code == 400
+    headers = bearer(token)
+    assert client.get("/api/clients/7/verify/0011AA", headers=headers).get_json() == {"authorized": "true"}
+    assert client.get("/api/clients/7/verify/FFFF", headers=headers).get_json() == {"authorized": "false"}
+    assert client.get("/api/clients/x/verify/0011AA", headers=headers).status_code == 400
     member.active = False
     db.session.commit()
-    assert client.get("/api/clients/7/verify/0011AA").get_json() == {"authorized": "false"}
-    assert Log.query.count() == 4
+    assert client.get("/api/clients/7/verify/0011AA", headers=headers).get_json() == {"authorized": "false"}
+    assert Log.query.count() == 3
 
 
 def test_verify_rejects_user_outside_groups(app, client):
-    _door(app)
+    _group, _door_client, token = _door(app)
     make_user(nfc_id="BEEF")
-    assert client.get("/api/clients/7/verify/BEEF").get_json() == {"authorized": "false"}
+    assert client.get("/api/clients/7/verify/BEEF", headers=bearer(token)).get_json() == {"authorized": "false"}
 
 
 def test_deauthorize(app, client):
-    _door(app)
-    assert client.get("/api/clients/7/deauthorize").status_code == 200
-    assert client.get("/api/clients/9/deauthorize").status_code == 404
-    assert client.get("/api/clients/abc/deauthorize").status_code == 400
+    _group, _door_client, token = _door(app)
+    assert client.get("/api/clients/7/deauthorize", headers=bearer(token)).status_code == 200
+    assert client.get("/api/clients/9/deauthorize", headers=bearer(token)).status_code == 403
+    assert client.get("/api/clients/abc/deauthorize", headers=bearer(token)).status_code == 400
+    assert Log.query.filter_by(event_type="De-authorize").count() == 1
 
 
 def test_client_admin_crud(app, admin_client):

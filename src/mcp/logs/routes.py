@@ -1,11 +1,8 @@
-from flask import Blueprint, jsonify, render_template, request, url_for
-from marshmallow import ValidationError
-from sqlalchemy.exc import IntegrityError
+from flask import Blueprint, render_template, request, url_for
 
 from mcp import db
 from mcp.auth import roles_required
 from mcp.logs.models import Log, LogLevel
-from mcp.logs.schemas import parse_log_payload
 
 logs = Blueprint("logs", __name__, template_folder="templates")
 
@@ -20,21 +17,6 @@ def adm_logs():
     return render_template("logs_admin_page.html", title="Logs",
                            logs=log_page.items, page=page, next_url=next_url,
                            prev_url=prev_url)
-
-
-@logs.post("/api/logs/")
-def api_logs():
-    try:
-        data = parse_log_payload(request.get_json(silent=True))
-    except ValidationError as err:
-        return jsonify({"Error": err.messages}), 422
-    db.session.add(Log(**data))
-    try:
-        db.session.commit()
-    except IntegrityError:
-        db.session.rollback()
-        return jsonify({"Error": "unknown user id"}), 422
-    return jsonify({"Status": "Success"})
 
 
 def create_log(level, log_type, event_type, details=None, source_user=None, target_user=None, key_id=None):

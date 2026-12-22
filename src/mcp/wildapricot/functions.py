@@ -15,6 +15,7 @@ from .wildapricot_api import WaApiClient
 INACTIVE_LEVELS = {"Non-Member", "Recurring donor ($10/mo x 12)"}
 ACTIVE_STATUSES = {"Active", "PendingRenewal"}
 MAX_USERNAME = 50
+BACKGROUND_CHECK_FIELD = "Background Check Date"
 
 
 @lru_cache(maxsize=1)
@@ -100,8 +101,8 @@ def _apply_contact(api, mcp_user, contact, fields):
         mcp_user.birthdate = api.WADateToDateTime(fields["DOB"])
     if fields.get("KeyID"):
         mcp_user.nfc_id = fields["KeyID"]
-    if fields.get("Background Check Date"):
-        mcp_user.background_check_date = api.WADateToDateTime(fields["Background Check Date"])
+    if fields.get(BACKGROUND_CHECK_FIELD):
+        mcp_user.background_check_date = api.WADateToDateTime(fields[BACKGROUND_CHECK_FIELD])
     mcp_user.active = is_active_member(contact)
 
 
@@ -117,9 +118,10 @@ def _sync_groups(mcp_user, fields, is_new_user):
     if not is_new_user:
         # Remove the user from any WA groups that they are no longer a part of
         links = {link.mcp_group_id: link.id for link in WildapricotGroup.query.all()}
-        for group in list(mcp_user.groups):
-            if group.id in links and links[group.id] not in synced_wa_group_ids:
-                group.rm_user(mcp_user)
+        stale = [group for group in mcp_user.groups
+                 if group.id in links and links[group.id] not in synced_wa_group_ids]
+        for group in stale:
+            group.rm_user(mcp_user)
 
 
 def pull_users(user_ids=None, updated_since=None):
@@ -188,7 +190,7 @@ def _update_contact_fields(api, wa_contact, mcp_user, wa_group_ids):
             field["Value"] = mcp_user.nfc_id
         if field.get("SystemCode") == "Groups":
             field["Value"] = [{"Id": group_id} for group_id in wa_group_ids]
-        if field["FieldName"] == "Background Check Date" and mcp_user.background_check_date:
+        if field["FieldName"] == BACKGROUND_CHECK_FIELD and mcp_user.background_check_date:
             field["Value"] = api.DateTimeToWADate(mcp_user.background_check_date)
 
 

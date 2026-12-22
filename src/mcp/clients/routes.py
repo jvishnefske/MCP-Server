@@ -1,18 +1,15 @@
-from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
-from simple_websocket import ConnectionClosed
+from flask import Blueprint, abort, flash, make_response, redirect, render_template, request, url_for
 
-from mcp import db, sock
+from mcp import db
 from mcp.auth import roles_required
 from mcp.clients.forms import EditClient
-from mcp.clients.functions import verify_nfc
 from mcp.clients.models import Client
-from mcp.clients.protocol import ProtocolError, handle_message, parse_client_id, parse_nfc_id
 from mcp.groups.models import Group
 from mcp.logs.routes import create_log
 
 clients = Blueprint("clients", __name__, template_folder="templates")
 
-SOCKET_IDLE_SECONDS = 60
+CLIENTS_ENDPOINT = "clients.adm_clients"
 
 
 @clients.get("/admin/clients")
@@ -20,8 +17,8 @@ SOCKET_IDLE_SECONDS = 60
 def adm_clients():
     page = request.args.get("page", 1, type=int)
     client_page = Client.query.order_by(Client.name.asc()).paginate(page=page, per_page=10, error_out=False)
-    next_url = url_for("clients.adm_clients", page=client_page.next_num) if client_page.has_next else None
-    prev_url = url_for("clients.adm_clients", page=client_page.prev_num) if client_page.has_prev else None
+    next_url = url_for(CLIENTS_ENDPOINT, page=client_page.next_num) if client_page.has_next else None
+    prev_url = url_for(CLIENTS_ENDPOINT, page=client_page.prev_num) if client_page.has_prev else None
     return render_template("clients_admin_page.html", title="Clients",
                            clients=client_page.items, page=page, next_url=next_url,
                            prev_url=prev_url)
@@ -71,49 +68,18 @@ def adm_client_update(client_id):
 def adm_rm_client(client_id):
     db.session.delete(db.get_or_404(Client, client_id))
     db.session.commit()
-    return redirect(url_for("clients.adm_clients"))
+    return redirect(url_for(CLIENTS_ENDPOINT))
 
 
-# API routes used by the door clients
-
-
-@clients.get("/api/clients/<client_id>/verify/<nfc_id>")
-def api_verify_nfc(client_id, nfc_id):
-    try:
-        authorized = verify_nfc(parse_client_id(client_id), parse_nfc_id(nfc_id))
-    except ProtocolError:
-        return jsonify({"authorized": "false", "error": "invalid request"}), 400
-    return jsonify({"authorized": "true" if authorized else "false"})
-
-
-@clients.get("/api/clients/<client_id>/deauthorize")
-def api_client_deauthorize(client_id):
-    try:
-        number = parse_client_id(client_id)
-    except ProtocolError:
-        return jsonify({"error": "invalid client id"}), 400
-    client = Client.query.filter_by(client_id=number).first()
-    if client is None:
-        return jsonify({"error": "unknown client"}), 404
-    create_log("INFO", "Client", "De-authorize", f"De-authorized {client.name}")
-    return jsonify({})
-
-
-@sock.route("/clients/socket", bp=clients)
-def client_socket(ws):
-    current_app.logger.info("Client socket opened")
-    try:
-        while True:
-            raw = ws.receive(timeout=SOCKET_IDLE_SECONDS)
-            if raw is None:
-                current_app.logger.info("Closing client socket due to inactivity")
-                ws.close()
-                break
-            ws.send(jsonify_text(handle_message(raw, verify_nfc)))
-    except ConnectionClosed:
-        pass
-    current_app.logger.info("Client socket closed")
-
-
-def jsonify_text(payload):
-    return current_app.json.dumps(payload)
+@clients.post("/admin/client/<int:client_id>/token")
+@roles_required("admin")
+def adm_client_token(client_id):
+    """Issue a new API token for a door client and show it once; only its digest is stored."""
+    client = db.get_or_404(Client, client_id)
+    token = client.issue_api_token()
+    db.session.commit()
+    create_log("INFO", "Admin", "Client Token", f"Issued a new API token for {client.name}")
+    response = make_response(render_template("client_token.html", title="Client API token",
+                                             client=client, token=token))
+    response.headers["Cache-Control"] = "no-store"
+    return response

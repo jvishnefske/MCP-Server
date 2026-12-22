@@ -9,7 +9,8 @@ def test_users_admin_search(app, admin_client):
     make_user("bob", "bob@example.org", nfc_id="0099")
     assert admin_client.get("/admin/users").status_code == 200
     response = admin_client.post("/admin/users", data={"query": "bob 0099"})
-    assert response.status_code == 200 and b"bob@example.org" in response.data
+    assert response.status_code == 200
+    assert b"bob@example.org" in response.data
     # LIKE wildcards in the search box are matched literally.
     response = admin_client.get("/admin/users?filter=%25")
     assert b"bob@example.org" not in response.data
@@ -73,7 +74,8 @@ def test_badge_generation(app, admin_client, tmp_path):
     user.first_name = "<b>Bob</b>"
     db.session.commit()
     svg = admin_client.get(f"/api/user/{user.id}/badge").get_json()["svg"]
-    assert "&lt;b&gt;Bob&lt;/b&gt;" in svg and "data:image/png;base64," in svg
+    assert "&lt;b&gt;Bob&lt;/b&gt;" in svg
+    assert "data:image/png;base64," in svg
     assert admin_client.get("/api/user/9999/badge").status_code == 404
 
 

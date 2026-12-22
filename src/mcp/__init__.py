@@ -53,7 +53,6 @@ def _configure_logging(app):
             credentials=credentials, secure=secure)
         mail_handler.setLevel(logging.ERROR)
         app.logger.addHandler(mail_handler)
-    app.logger.info("Makerspace Control Program startup")
 
 
 def create_app(config_class=Config):
@@ -90,14 +89,18 @@ def create_app(config_class=Config):
     from mcp.wildapricot.routes import wildapricot
 
     importlib.import_module("mcp.wildapricot.cli")  # attaches the "flask wildapricot" commands
+    importlib.import_module("mcp.clients.cli")  # attaches the "flask clients" commands
     for blueprint in (auth, users, main, errors, groups, clients, logs, wildapricot, badges):
         app.register_blueprint(blueprint)
 
-    # Door clients talk JSON without a browser session; their endpoints are exempt from CSRF.
-    from mcp.clients.routes import api_client_deauthorize, api_verify_nfc
-    from mcp.logs.routes import api_logs
-    for view in (api_verify_nfc, api_client_deauthorize, api_logs):
-        csrf.exempt(view)
+    # Door clients are served by a separate, session-less app that authenticates each request with
+    # the client's API token; every view of this browser-facing app stays under CSRF protection.
+    from mcp.device import DeviceDispatcher, create_device_app
+    device_app = create_device_app(app.config)
+    app.wsgi_app = DeviceDispatcher(app.wsgi_app, device_app)
+    app.device_app = device_app
 
     _configure_logging(app)
+    _configure_logging(device_app)
+    app.logger.info("Makerspace Control Program startup")
     return app

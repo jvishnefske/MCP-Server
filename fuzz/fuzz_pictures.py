@@ -23,7 +23,7 @@ def check_output(out, extension, raw):
     assert normalise_picture(out) == (out, extension)
 
 
-def test_one_input(data):
+def fuzz_one_input(data):
     if len(data) < 2:
         return
     if data[0] & 1:
@@ -44,7 +44,7 @@ def test_one_input(data):
 
 
 def main():
-    atheris.Setup(sys.argv, test_one_input)
+    atheris.Setup(sys.argv, fuzz_one_input)
     atheris.Fuzz()
 
 

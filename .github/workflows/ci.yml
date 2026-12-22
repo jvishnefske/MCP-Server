@@ -43,10 +43,10 @@ jobs:
 
       - name: Install locked dependencies
         run: |
-          python -m pip install "pipenv==2026.14.3"
+          python -m pip install --only-binary ':all:' "pipenv==2026.14.3"
           pipenv requirements --hash > /tmp/requirements.txt
           pipenv requirements --dev-only --hash > /tmp/requirements-dev.txt
-          python -m pip install --require-hashes -r /tmp/requirements.txt -r /tmp/requirements-dev.txt
+          python -m pip install --only-binary ':all:' --require-hashes -r /tmp/requirements.txt -r /tmp/requirements-dev.txt
 
       - name: Lint (ruff)
         run: ruff check .
@@ -76,7 +76,12 @@ jobs:
           gunicorn --bind 127.0.0.1:8000 --worker-class gthread --threads 4 --daemon --pid "$RUNNER_TEMP/gunicorn.pid" run:app
           for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -o /dev/null http://127.0.0.1:8000/login && break; sleep 1; done
           curl -fsS http://127.0.0.1:8000/login > /dev/null
-          curl -fsS http://127.0.0.1:8000/api/clients/1/verify/ABC
+          DOOR_TOKEN="$(flask --app run clients add "CI door" 1 | tail -n 1)"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/clients/1/verify/ABC)" = 401
+          curl -fsS -H "Authorization: Bearer ${DOOR_TOKEN}" http://127.0.0.1:8000/api/clients/1/verify/ABC
+          curl -fsS -H "Authorization: Bearer ${DOOR_TOKEN}" -H "Content-Type: application/json" \
+            -d '{"log_level": "INFO", "log_type": "Client", "event_type": "Boot"}' http://127.0.0.1:8000/api/logs/
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -d 'username=x' http://127.0.0.1:8000/login)" = 400
           kill "$(cat "$RUNNER_TEMP/gunicorn.pid")"
 
       - name: Dependency audit (pip-audit)

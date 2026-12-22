@@ -134,8 +134,9 @@ def test_normalise_picture_rejects_huge_dimensions():
 
 def test_normalise_picture_refuses_tiff():
     # Only PNG and JPEG are accepted; anything else is refused before any parsing.
+    tiff = _fixture("int32.tiff")
     with pytest.raises(InvalidPicture, match="unsupported picture format"):
-        normalise_picture(_fixture("int32.tiff"))
+        normalise_picture(tiff)
 
 
 def test_normalise_picture_requires_bytes():

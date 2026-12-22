@@ -9,6 +9,8 @@ the door clients and a Wild Apricot membership sync that runs as background jobs
 - `src/mcp/`: Flask application (`create_app`), blueprints per area, `auth/` for sign-in
   (Flask-Login; replaces the yanked Flask-User package; bcrypt hashes are unchanged).
 - `src/mcp/clients/protocol.py`: door-client protocol parsing (HTTP verify + `/clients/socket`).
+- `src/mcp/device/`: the door-client API (`/api/clients/...`, `/api/logs/`, `/clients/socket`),
+  a separate session-less app in front of which the browser app sits; see "Door clients" below.
 - `migrations/`: Alembic migrations (MySQL/MariaDB).
 - `src/tests/`: pytest suite. `fuzz/`: atheris fuzz targets.
 - `deploy/`: Podman quadlets and the gitless pull script (see `deploy/README.md`).
@@ -19,6 +21,20 @@ Settings come from environment variables (`deploy/MCP-Server.env.example` lists 
 `MCP_SECRET_KEY` and `MCP_DATABASE_URL` are required. An existing `config.ini` can be used by
 pointing `MCP_CONFIG_FILE` at it; environment variables take precedence. Nothing secret is
 kept in the repository.
+
+## Door clients
+
+Door clients authenticate every request, the websocket handshake included, with their own API
+token: `Authorization: Bearer <token>`. A token only works for its own client id. The server
+stores a SHA-256 digest of each token, never the token. Issue one with
+`flask --app run clients add "<name>" <client_id>` (registers the client and prints its token),
+`flask --app run clients issue-token <client_id>`, or the "Issue API token" button on the
+client's admin page; issuing a new token revokes the old one. Store it in the client's NVS
+settings (key `api_token`, see MCP-Client's `provisioning/`).
+
+The door-client endpoints live in their own WSGI app with no secret key and no session, so no
+cookie can authorise them; every browser-facing view keeps Flask-WTF CSRF protection, with no
+exemptions.
 
 ## Development
 

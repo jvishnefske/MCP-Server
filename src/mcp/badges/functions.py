@@ -2,7 +2,7 @@ import base64
 import os
 from io import BytesIO
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 from flask import current_app
 from qrcode import QRCode
 from werkzeug.utils import secure_filename
@@ -41,6 +41,19 @@ def _picture_bytes(user):
         return picture_file.read()
 
 
+def _find_tag(soup, name, element_id):
+    """Return the element ``<name id=element_id>`` of the template, or None when it has none."""
+    found = soup.find(name, {"id": element_id})
+    return found if isinstance(found, Tag) else None
+
+
+def _replace_text(element, text):
+    """Replace the first text node of ``element`` (if the template has it) with ``text``."""
+    if not isinstance(element, Tag) or not element.contents:
+        return
+    element.contents[0].replace_with(text or "")
+
+
 def generate_badge(user_id, template):
     user = db.session.get(User, user_id)
     if user is None:
@@ -53,19 +66,17 @@ def generate_badge(user_id, template):
     with open(template_path) as template_file:
         soup = BeautifulSoup(template_file, features="lxml")
 
-    first_name = soup.find("tspan", {"id": "tspan3833"})
-    last_name = soup.find("tspan", {"id": "tspan3841"})
-    photo = soup.find("image", {"id": "image290"})
-    qr_code = soup.find("image", {"id": "qr"})
+    first_name = _find_tag(soup, "tspan", "tspan3833")
+    last_name = _find_tag(soup, "tspan", "tspan3841")
+    photo = _find_tag(soup, "image", "image290")
+    qr_code = _find_tag(soup, "image", "qr")
 
-    if first_name is not None and first_name.contents:
-        first_name.contents[0].replace_with(user.first_name or "")
-    if last_name is not None and last_name.contents:
-        last_name.contents[0].replace_with(user.last_name or "")
-    if photo is not None:
+    _replace_text(first_name, user.first_name)
+    _replace_text(last_name, user.last_name)
+    if isinstance(photo, Tag):
         photo.attrs["xlink:href"] = encode_image(_picture_bytes(user))
 
-    if qr_code is not None:
+    if isinstance(qr_code, Tag):
         qr = QRCode(version=1, box_size=10, border=0)
         name = make_file_friendly_name([user.first_name, user.last_name])
         qr.add_data(f"https://makeict.org/wiki/User:{name}")

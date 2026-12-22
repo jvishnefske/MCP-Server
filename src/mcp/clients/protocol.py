@@ -3,10 +3,15 @@
 Kept free of Flask and the database so it can be unit tested and fuzzed directly.
 """
 import json
+import re
 
 MAX_MESSAGE_BYTES = 4096
 MAX_NFC_ID_LENGTH = 20          # matches User.nfc_id / Log.key_id column sizes
 MAX_CLIENT_ID = 2**31 - 1       # Client.client_id is a signed 32-bit integer column
+
+# Client API tokens use the secrets.token_urlsafe() alphabet; issued ones are 43 characters.
+TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,128}")
+BEARER_PREFIX = "Bearer "
 
 ACK = {"message": "ack"}
 INVALID = {"error": "invalid message"}
@@ -37,6 +42,14 @@ def parse_nfc_id(value):
     if not value.isascii() or not value.isprintable() or any(ch.isspace() for ch in value):
         raise ProtocolError("nfc_id must be printable ASCII")
     return value
+
+
+def bearer_token(authorization):
+    """Return the token of an ``Authorization: Bearer <token>`` header value, or None."""
+    if not isinstance(authorization, str) or not authorization.startswith(BEARER_PREFIX):
+        return None
+    token = authorization[len(BEARER_PREFIX):].strip()
+    return token if TOKEN_PATTERN.fullmatch(token) else None
 
 
 def parse_message(raw):

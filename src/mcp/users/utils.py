@@ -7,7 +7,6 @@ rewritten with every metadata chunk or segment removed, then stored under
 ``DATA_DIR/profile_pics`` with a random name.  Remote URLs are never fetched.
 """
 import base64
-import binascii
 import os
 import secrets
 import struct
@@ -49,7 +48,7 @@ def decode_data_url(data_url):
         raise InvalidPicture(f"unsupported picture type {mime!r}")
     try:
         raw = base64.b64decode(payload, validate=True)
-    except (binascii.Error, ValueError) as exc:
+    except ValueError as exc:  # binascii.Error is a subclass of ValueError
         raise InvalidPicture("picture data is not valid base64") from exc
     if not raw:
         raise InvalidPicture("picture is empty")
@@ -141,6 +140,14 @@ def _jpeg_segment(raw, pos):
     return marker, end
 
 
+def _check_jpeg_frame(raw, pos, end, seen_frame):
+    """Check one start-of-frame segment: the only one in the file, long enough, sane dimensions."""
+    if seen_frame or end - pos < 10:
+        raise InvalidPicture("JPEG frame header is not valid")
+    height, width = struct.unpack_from(">HH", raw, pos + 5)
+    _check_dimensions(width, height)
+
+
 def _clean_jpeg(raw):
     """Return ``raw`` with metadata segments removed, after walking every segment up to EOI."""
     pos = 2
@@ -149,10 +156,7 @@ def _clean_jpeg(raw):
     while True:
         marker, end = _jpeg_segment(raw, pos)
         if marker in _JPEG_SOF:
-            if seen_frame or end - pos < 10:
-                raise InvalidPicture("JPEG frame header is not valid")
-            height, width = struct.unpack_from(">HH", raw, pos + 5)
-            _check_dimensions(width, height)
+            _check_jpeg_frame(raw, pos, end, seen_frame)
             seen_frame = True
         if marker == 0xDA:
             if not seen_frame:

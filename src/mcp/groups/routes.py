@@ -8,21 +8,25 @@ from mcp.logs.routes import create_log
 
 groups = Blueprint("groups", __name__, template_folder="templates")
 
+GROUPS_ENDPOINT = "groups.adm_groups"
+GROUP_TEMPLATE = "group_admin_page.html"
+CREATE_GROUP = "Create Group"
+
 
 @groups.get("/admin/groups")
 @roles_required("admin")
 def adm_groups():
     page = request.args.get("page", 1, type=int)
     group_page = Group.query.order_by(Group.name.asc()).paginate(page=page, per_page=10, error_out=False)
-    next_url = url_for("groups.adm_groups", page=group_page.next_num) if group_page.has_next else None
-    prev_url = url_for("groups.adm_groups", page=group_page.prev_num) if group_page.has_prev else None
+    next_url = url_for(GROUPS_ENDPOINT, page=group_page.next_num) if group_page.has_next else None
+    prev_url = url_for(GROUPS_ENDPOINT, page=group_page.prev_num) if group_page.has_prev else None
     return render_template("groups_admin_page.html", title="Groups",
                            groups=group_page.items, page=page, next_url=next_url,
                            prev_url=prev_url)
 
 
 def _render_group(group, form):
-    return render_template("group_admin_page.html", title="Edit Group", group=group, form=form)
+    return render_template(GROUP_TEMPLATE, title="Edit Group", group=group, form=form)
 
 
 @groups.get("/admin/group/<int:group_id>")
@@ -53,7 +57,7 @@ def create_group(name, description=None):
     group = Group(name=name, description=description)
     db.session.add(group)
     db.session.commit()
-    create_log("INFO", "Admin", "Create Group", f"Created group '{group.name}'")
+    create_log("INFO", "Admin", CREATE_GROUP, f"Created group '{group.name}'")
     return group
 
 
@@ -71,7 +75,7 @@ def get_groups():
 @groups.get("/admin/group/new")
 @roles_required("admin")
 def adm_new_group():
-    return render_template("group_admin_page.html", title="Create Group", group=None, form=EditGroup())
+    return render_template(GROUP_TEMPLATE, title=CREATE_GROUP, group=None, form=EditGroup())
 
 
 @groups.post("/admin/group/new")
@@ -79,7 +83,7 @@ def adm_new_group():
 def adm_new_group_create():
     form = EditGroup()
     if not form.validate_on_submit():
-        return render_template("group_admin_page.html", title="Create Group", group=None, form=form)
+        return render_template(GROUP_TEMPLATE, title=CREATE_GROUP, group=None, form=form)
     group = create_group(form.name.data, form.description.data)
     flash("Group has been created!", "success")
     return redirect(url_for("groups.adm_group", group_id=group.id))
@@ -90,7 +94,7 @@ def adm_new_group_create():
 def adm_rm_group(group_id):
     delete_group(db.get_or_404(Group, group_id))
     flash("Group has been deleted!", "success")
-    return redirect(url_for("groups.adm_groups"))
+    return redirect(url_for(GROUPS_ENDPOINT))
 
 
 @groups.get("/api/groups")

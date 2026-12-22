@@ -1,0 +1,10 @@
+{% extends "layout.html" %}
+{% block content %}
+  <div class="content-section">
+    <h2 class="h4 font-weight-normal border-bottom mb-4">API token for {{ client.name }}</h2>
+    <p>Store this token in the door client's settings (NVS key <code>api_token</code>). It is shown only
+       once; the server keeps only a hash of it. Any token issued earlier for this client no longer works.</p>
+    <p><code class="user-select-all">{{ token }}</code></p>
+    <a class="btn btn-outline-secondary btn-sm" href="{{ url_for('clients.adm_client', client_id=client.id) }}">Back to client</a>
+  </div>
+{% endblock content %}
