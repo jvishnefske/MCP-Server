@@ -1,0 +1,15 @@
+{% extends "layout.html" %}
+{% block content %}
+  <div class="content-section">
+    <legend class="border-bottom mb-4">Badge templates</legend>
+    {% if templates %}
+      <ul>
+        {% for name in templates %}<li>{{ name }}</li>{% endfor %}
+      </ul>
+    {% else %}
+      <p>No badge templates are installed. Put SVG templates in the directory named by
+         <code>MCP_BADGE_TEMPLATE_DIR</code>.</p>
+    {% endif %}
+    <p>Badges are printed from a user's page.</p>
+  </div>
+{% endblock content %}

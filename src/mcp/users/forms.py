@@ -1,70 +1,20 @@
 from datetime import datetime
-import copy
 
 from flask import current_app
 from flask_login import current_user
 from flask_wtf import FlaskForm
-from flask_wtf.file import FileField, FileAllowed
-from wtforms import (StringField, PasswordField, SubmitField, BooleanField,
-                     DateField, SelectMultipleField, HiddenField)
+from flask_wtf.file import FileAllowed, FileField
+from wtforms import BooleanField, DateField, HiddenField, SelectMultipleField, StringField, SubmitField
+from wtforms.validators import DataRequired, Email, Length, Optional, ValidationError
 
-
-from wtforms.validators import (DataRequired, Length, Email, EqualTo,
-                                ValidationError, Optional)
-
-from mcp.users.models import User
+from mcp.groups.models import Group
 from mcp.main.forms import select_multi_checkbox
-try:
-    from mcp.groups.models import Group
-    groups_imported = True
-except ImportError:
-    groups_imported = False
-
+from mcp.main.models import utcnow
+from mcp.users.models import User
 from mcp.users.utils import save_picture
 
-useHtml5Fields = True
-if useHtml5Fields:
-    from wtforms.fields.html5 import DateField
-
-# class CustomSelectMultiple(Select):
-#     def __init__(self):
-#         super(CustomSelectMultiple, self).__init__(multiple=True)
-
-#     # def __call__(self, field, **kwargs):
-#     #     return super(CustomSelectMultiple, self).__call__(field, **kwargs)
-
-
-
-class RegistrationForm(FlaskForm):
-    username = StringField('Username',
-                           validators=[DataRequired(), Length(min=2, max=50)])
-    email = StringField('Email',
-                        validators=[DataRequired(), Email()])
-    password = PasswordField('Password', validators=[DataRequired()])
-    confirm_password = PasswordField('Confirm Password',
-                                     validators=[DataRequired(),
-                                                 EqualTo('password')])
-    submit = SubmitField('Sign Up')
-
-    def validate_username(self, username):
-        user = User.query.filter_by(username=username.data).first()
-        if user:
-            raise ValidationError('That username is taken. '
-                                  'Please choose a different one.')
-
-    def validate_email(self, email):
-        user = User.query.filter_by(email=email.data).first()
-        if user:
-            raise ValidationError('That email is taken. '
-                                  'Please choose a different one.')
-
-
-class LoginForm(FlaskForm):
-    email = StringField('Email',
-                        validators=[DataRequired(), Email()])
-    password = PasswordField('Password', validators=[DataRequired()])
-    remember = BooleanField('Remember Me')
-    submit = SubmitField('Login')
+TRACKED_FIELDS = ("username", "email", "first_name", "last_name", "birthdate", "nfc_id", "active",
+                  "image_file", "background_check_date")
 
 
 class UpdateAccountForm(FlaskForm):
@@ -72,11 +22,11 @@ class UpdateAccountForm(FlaskForm):
     username = StringField('Username',
                            validators=[DataRequired(), Length(min=2, max=50)])
     email = StringField('Email',
-                        validators=[DataRequired(), Email()])
+                        validators=[DataRequired(), Email(), Length(max=120)])
     first_name = StringField('First Name',
-                             validators=[DataRequired()])
+                             validators=[DataRequired(), Length(max=30)])
     last_name = StringField('Last Name',
-                            validators=[DataRequired()])
+                            validators=[DataRequired(), Length(max=30)])
     birthdate = DateField('Birthdate',
                           validators=[Optional()])
     active = BooleanField('Active')
@@ -84,10 +34,9 @@ class UpdateAccountForm(FlaskForm):
                         validators=[FileAllowed(['jpg', 'png'])])
     camera_data = HiddenField('Camera Data')
     background_check_date = DateField('Background Check', validators=[Optional()])
-    nfc_id = StringField('NFC ID')
+    nfc_id = StringField('NFC ID', validators=[Optional(), Length(max=20)])
 
-    if groups_imported:
-        groups = SelectMultipleField('Groups', choices=[], widget=select_multi_checkbox)
+    groups = SelectMultipleField('Groups', choices=[], widget=select_multi_checkbox)
 
     submit = SubmitField('Update')
 
@@ -106,7 +55,7 @@ class UpdateAccountForm(FlaskForm):
                                       'Please choose a different one.')
 
     def validate_birthdate(self, birthdate):
-        if birthdate.data > datetime.today().date():
+        if birthdate.data and birthdate.data > utcnow().date():
             raise ValidationError('Unless you are a time traveler, '
                                   'your birthdate is incorrect.')
 
@@ -125,13 +74,11 @@ class UpdateAccountForm(FlaskForm):
         self.background_check_date.data = user.background_check_date
 
     def fill_user(self, user):
-        original_user = copy.copy(user)
+        before = {name: getattr(user, name) for name in TRACKED_FIELDS}
         if self.picture.data:
-            picture_file = save_picture(self.picture.data)
-            user.image_file = picture_file
+            user.image_file = save_picture(self.picture.data)
         elif self.camera_data.data:
-            picture_file = save_picture(self.camera_data.data)
-            user.image_file = picture_file
+            user.image_file = save_picture(self.camera_data.data)
         user.username = self.username.data
         user.email = self.email.data
         user.first_name = self.first_name.data
@@ -139,37 +86,18 @@ class UpdateAccountForm(FlaskForm):
         user.birthdate = self.birthdate.data
         user.nfc_id = self.nfc_id.data if self.nfc_id.data else None
         user.active = self.active.data
-        user.set_groups([Group.query.filter_by(name=g_name).first()
-                        for g_name in self.groups.data])
-        # datetime conversion is a workaround for the equality function because the database object stores background check as datetime
+        user.set_groups([group for group in (Group.query.filter_by(name=name).first() for name in self.groups.data)
+                         if group is not None])
+        # The column stores a datetime, the form edits a date.
         if self.background_check_date.data:
             user.background_check_date = datetime.combine(self.background_check_date.data, datetime.min.time())
-        
-        if user == original_user:
-            current_app.logger.debug(f"No changes to user {user.Id}")
-        else:
+
+        if any(getattr(user, name) != value for name, value in before.items()):
             user.set_updated_date()
-            current_app.logger.debug(f"Change detected for user {user.Id}")
-
-class RequestResetForm(FlaskForm):
-    email = StringField('Email',
-                        validators=[DataRequired(), Email()])
-    submit = SubmitField('Request Password Reset')
-
-    def validate_email(self, email):
-        user = User.query.filter_by(email=email.data).first()
-        if user is None:
-            raise ValidationError('There is no account with that email. '
-                                  'You must register first.')
-
-
-class ResetPasswordForm(FlaskForm):
-    password = PasswordField('Password', validators=[DataRequired()])
-    confirm_password = PasswordField('Confirm Password',
-                                     validators=[DataRequired(),
-                                                 EqualTo('password')])
-    submit = SubmitField('Reset Password')
+            current_app.logger.debug("Change detected for user %s", user.id)
+        else:
+            current_app.logger.debug("No changes to user %s", user.id)
 
 
 class UserSearchForm(FlaskForm):
-    query = StringField('Search')
+    query = StringField('Search', validators=[Length(max=200)])

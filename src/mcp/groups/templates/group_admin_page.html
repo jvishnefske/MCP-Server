@@ -10,9 +10,10 @@
     {% endfor %}
     {% if group.id %}
       <div>
-        <a href="{{ url_for('groups.adm_rm_group', group_id=group.id ) }}" class="btn btn-sm btn-danger m-1">
-          Delete Group
-        </a>
+        <form method="POST" action="{{ url_for('groups.adm_rm_group', group_id=group.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-sm btn-danger m-1">Delete Group</button>
+        </form>
       </div>
     {% endif %}
   </div>

@@ -1,73 +1,49 @@
-from flask import render_template, url_for, flash, redirect, request, Blueprint
-from flask_user import (roles_required, login_required, current_user)
-from datetime import datetime
-from marshmallow import Schema, fields, ValidationError, pre_load
+from flask import Blueprint, jsonify, render_template, request, url_for
+from marshmallow import ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from mcp import db
-from mcp.users.models import User
-from mcp.logs.models import Log, LogLevel, log_schema
-# from mcp.logs.forms import EditGroup
+from mcp.auth import roles_required
+from mcp.logs.models import Log, LogLevel
+from mcp.logs.schemas import parse_log_payload
 
-from mcp.config import Config
-
-logs = Blueprint('logs', __name__, template_folder='templates')
+logs = Blueprint("logs", __name__, template_folder="templates")
 
 
-@logs.route("/admin/logs", methods=['GET', 'POST'])
+@logs.get("/admin/logs")
 @roles_required("admin")
 def adm_logs():
-    page = request.args.get('page', 1, type=int)
-    logs = Log.query.order_by(Log.created_date.desc()).paginate(page, 25, False)
-    next_url = url_for('logs.adm_logs', page=logs.next_num) \
-        if logs.has_next else None
-    prev_url = url_for('logs.adm_logs', page=logs.prev_num) \
-        if logs.has_prev else None
-    return render_template('logs_admin_page.html', title="Logs",
-                           logs=logs.items, page=page, next_url=next_url,
+    page = request.args.get("page", 1, type=int)
+    log_page = Log.query.order_by(Log.created_date.desc()).paginate(page=page, per_page=25, error_out=False)
+    next_url = url_for("logs.adm_logs", page=log_page.next_num) if log_page.has_next else None
+    prev_url = url_for("logs.adm_logs", page=log_page.prev_num) if log_page.has_prev else None
+    return render_template("logs_admin_page.html", title="Logs",
+                           logs=log_page.items, page=page, next_url=next_url,
                            prev_url=prev_url)
 
-@logs.route("/api/logs/", methods=['GET', 'POST'])
-def api_logs(log_data=None):
-    if request.method == 'POST':
-        # print(request.data)
-        json_data = request.get_json()
-        if json_data:
-            try:
-                log_data = log_schema.load(json_data)
-            except ValidationError as err:
-                return err.messages, 422
 
-    if log_data:
-        log_entry = Log()
-
-        for field in log_data:
-            try:
-                getattr(log_entry, field)
-            except AttributeError:
-                pass
-            if field == 'log_level':
-                setattr(log_entry, field, LogLevel[log_data[field].upper()])
-            else:
-                setattr(log_entry, field, log_data[field])
-        # log_entry.log_level = LogLevel[data['log_level'].upper()]
-        # log_entry.log_type = data['log_type']
-        # log_entry.event_type = data['event_type']
-        # log_entry.details = data['details']
-
-        db.session.add(log_entry)
+@logs.post("/api/logs/")
+def api_logs():
+    try:
+        data = parse_log_payload(request.get_json(silent=True))
+    except ValidationError as err:
+        return jsonify({"Error": err.messages}), 422
+    db.session.add(Log(**data))
+    try:
         db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"Error": "unknown user id"}), 422
+    return jsonify({"Status": "Success"})
 
-        return {"Status": "Success"}, 200
 
-    else:
-        return {"Error": "No log data provided"}, 400
-
-def create_log(level, log_type, event_type, details=None, source_user=None, \
-               target_user=None, key_id=None ):
-    api_logs({'log_level':level,
-              'log_type':log_type,
-              'event_type':event_type,
-              'details':details,
-              'source_user':source_user,
-              'target_user':target_user,
-              'key_id':key_id})
+def create_log(level, log_type, event_type, details=None, source_user=None, target_user=None, key_id=None):
+    """Record a server-side event; truncates free text to the column sizes."""
+    entry = Log(log_level=LogLevel[level], log_type=log_type[:20], event_type=event_type[:20],
+                details=details[:1024] if details else None,
+                source_user_id=source_user.id if source_user is not None else None,
+                target_user_id=target_user.id if target_user is not None else None,
+                key_id=key_id[:20] if key_id else None)
+    db.session.add(entry)
+    db.session.commit()
+    return entry

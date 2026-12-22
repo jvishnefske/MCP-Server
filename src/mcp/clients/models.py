@@ -1,4 +1,4 @@
-from flask import current_app
+import contextlib
 
 from mcp import db
 from mcp.main.models import BaseModel
@@ -39,7 +39,5 @@ class Client(BaseModel):
         """
         Remove a group that no longer has permissions for the client.
         """
-        try:
+        with contextlib.suppress(ValueError):
             self.groups.remove(group)
-        except ValueError:
-            pass

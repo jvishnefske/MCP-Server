@@ -3,7 +3,10 @@ function wa_pull(data={}) {
   // document.getElementById("result").innerHTML = "Processing...";
   fetch('/rpc/wildapricot/pull', {
     method: 'post',
-    headers: {'Content-Type': 'application/json'},
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content
+    },
     body: JSON.stringify(data)
   })
   .then(response => response.json())
@@ -16,7 +19,10 @@ function wa_push(data={}) {
   // document.getElementById("result").innerHTML = "Processing...";
   fetch('/rpc/wildapricot/push', {
     method: 'post',
-    headers: {'Content-Type': 'application/json'},
+    headers: {
+      'Content-Type': 'application/json',
+      'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content
+    },
     body: JSON.stringify(data)
   })
   .then(response => response.json())

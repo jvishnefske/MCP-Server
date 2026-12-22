@@ -1,72 +1,76 @@
-# from datetime import datetime
+import base64
 import os
 from io import BytesIO
-from flask.scaffold import F
-# from lxml import etree
+
 from bs4 import BeautifulSoup
-import base64
-from qrcode import QRCode
-
-# from sqlalchemy.exc import PendingRollbackError
-
 from flask import current_app
+from qrcode import QRCode
+from werkzeug.utils import secure_filename
 
-# from mcp import db
+from mcp import db
 from mcp.users.models import User
-# from mcp.config import settings
-# from mcp.groups.models import Group
-# from mcp.main.tasks import set_task_progress, run_as_task
-
-# from mcp.badges.models import
+from mcp.users.utils import profile_pics_dir
 
 
-def makeFileFriendlyName(names):
-    for n in names:
-        if n != '':
-            n.replace(' ', '_')
+class BadgeTemplateMissing(FileNotFoundError):
+    """The requested SVG badge template is not installed."""
 
-    name = '_'.join(names)
 
-    return name
+def make_file_friendly_name(names):
+    """Join name parts with underscores, replacing spaces inside each part."""
+    return "_".join(name.replace(" ", "_") for name in names if name)
 
 
 def encode_image(image):
-    return "data:image/png;base64," + base64.b64encode(image).decode("utf-8")
+    return "data:image/png;base64," + base64.b64encode(image).decode("ascii")
+
+
+def list_badge_templates():
+    directory = current_app.config["BADGE_TEMPLATE_DIR"]
+    if not os.path.isdir(directory):
+        return []
+    return sorted(name for name in os.listdir(directory) if name.endswith(".svg"))
+
+
+def _picture_bytes(user):
+    path = os.path.join(profile_pics_dir(), secure_filename(user.image_file or ""))
+    if not os.path.isfile(path):
+        path = os.path.join(current_app.static_folder, "profile_pics", "default.jpg")
+    with open(path, "rb") as picture_file:
+        return picture_file.read()
 
 
 def generate_badge(user_id, template):
-    user = User.query.get(user_id)
-    template_path = os.path.join(current_app.root_path, 'badges/static/badge_templates',
-                                template)
-    picture_path = os.path.join(current_app.root_path, 'static/profile_pics',
-                                user.image_file)
-
-    badge_svg = None
+    user = db.session.get(User, user_id)
+    if user is None:
+        return None
+    template_name = secure_filename(template)
+    template_path = os.path.join(current_app.config["BADGE_TEMPLATE_DIR"], template_name)
+    if not template_name or not os.path.isfile(template_path):
+        raise BadgeTemplateMissing(template_name)
 
     with open(template_path) as template_file:
-        soup = BeautifulSoup(template_file, features='lxml')
+        soup = BeautifulSoup(template_file, features="lxml")
 
-        first_name = soup.find('tspan', {"id": "tspan3833"})
-        last_name = soup.find('tspan', {"id": "tspan3841"})
-        photo = soup.find('image', {"id": "image290"})
-        qr_code = soup.find('image', {"id": "qr"})
+    first_name = soup.find("tspan", {"id": "tspan3833"})
+    last_name = soup.find("tspan", {"id": "tspan3841"})
+    photo = soup.find("image", {"id": "image290"})
+    qr_code = soup.find("image", {"id": "qr"})
 
-        first_name.contents[0].replace_with(user.first_name)
-        last_name.contents[0].replace_with(user.last_name)
-        with open(picture_path, 'rb') as picture_file:
-            image = picture_file.read()
-            photo.attrs['xlink:href'] = encode_image(image)
+    if first_name is not None and first_name.contents:
+        first_name.contents[0].replace_with(user.first_name or "")
+    if last_name is not None and last_name.contents:
+        last_name.contents[0].replace_with(user.last_name or "")
+    if photo is not None:
+        photo.attrs["xlink:href"] = encode_image(_picture_bytes(user))
 
+    if qr_code is not None:
         qr = QRCode(version=1, box_size=10, border=0)
-        name = makeFileFriendlyName([user.first_name, user.last_name])
-        qr.add_data(f"http://makeict.org/wiki/User:{name}")
+        name = make_file_friendly_name([user.first_name, user.last_name])
+        qr.add_data(f"https://makeict.org/wiki/User:{name}")
         qr.make(fit=True)
-
-        qr_img = qr.make_image(fill='black', back_color='white')
         buffer = BytesIO()
-        qr_img.save(buffer, format="PNG")
-        qr_code.attrs['xlink:href'] = encode_image(buffer.getvalue())
+        qr.make_image(fill_color="black", back_color="white").save(buffer)
+        qr_code.attrs["xlink:href"] = encode_image(buffer.getvalue())
 
-        badge_svg = soup
-
-    return badge_svg
+    return soup

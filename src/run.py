@@ -1,20 +1,11 @@
-from mcp import create_app, db, cli, sockets
+"""WSGI entry point: ``gunicorn run:app`` and ``flask --app run`` both load this module."""
+from mcp import cli, create_app, db
 from mcp.users.models import User
-
 
 app = create_app()
 cli.register(app)
 
 
-
 @app.shell_context_processor
 def make_shell_context():
-    return {'db': db, 'User': User}
-
-
-if __name__ == '__main__':
-    from gevent import pywsgi
-    from geventwebsocket.handler import WebSocketHandler
-    server = pywsgi.WSGIServer(('', 5000), app, handler_class=WebSocketHandler)
-    # app.run()
-    server.serve_forever()
+    return {"db": db, "User": User}

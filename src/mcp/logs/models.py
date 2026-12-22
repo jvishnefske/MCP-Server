@@ -1,10 +1,10 @@
-from datetime import datetime
-import enum, logging
+import enum
 
-from flask import current_app
+from marshmallow import fields
 
 from mcp import db, ma
 from mcp.main.models import BaseModel
+
 
 class LogLevel(enum.Enum):
     DEBUG = 10
@@ -24,37 +24,21 @@ class Log(BaseModel):
     target_user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
     details = db.Column(db.String(1024), nullable=True)
     key_id = db.Column(db.String(20), nullable=True)
-    # action = db.Column()
 
     def __repr__(self):
         return(f"Log('{self.log_type}')")
 
-    # def createLog(self, log_type, event_type, logLevel, source_user_id=None, target_user_id=None, key_id=None, details=None):
-        
-
-# class EventLog(Log):
-#     """
-#     Logs of events relating to system access: unlocks, denies, unknown keys, etc.
-#     """
-
-#     __tablename__ = "event_log"
-
-
-
-# class AdminLog(Log):
-#     """
-#     Log of administrative actions: key assignment, user edits, group changes, etc.
-#     """
-
-#     __tablename__ = "admin_log"
-
-
 
 # Schema for API JSON serialization
 class LogSchema(ma.Schema):
-    class Meta:
-        fields = ('id', 'log_level', 'log_type', 'event_type', 'source_user_id', 
-                  'target_user_id', 'key_id', 'details')
+    id = fields.Integer()
+    log_level = fields.Enum(LogLevel)
+    log_type = fields.String()
+    event_type = fields.String()
+    source_user_id = fields.Integer()
+    target_user_id = fields.Integer()
+    key_id = fields.String()
+    details = fields.String()
 
 
 log_schema = LogSchema()

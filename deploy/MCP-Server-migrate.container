@@ -1,0 +1,22 @@
+[Unit]
+Description=MakeICT MCP database migrations (runs before the web service and worker)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=mcp-server-migrate
+Image=ghcr.io/jvishnefske/mcp-server:main
+AutoUpdate=registry
+Network=makeict.network
+EnvironmentFile=/etc/makeict/MCP-Server.env
+Exec=flask --app run setup migrate
+UserNS=auto
+User=10001
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=600

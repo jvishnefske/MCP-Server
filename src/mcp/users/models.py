@@ -1,24 +1,16 @@
 import json
-from time import time
-import redis
 import sys
+from time import time
 
-from datetime import datetime
-from itsdangerous import TimedJSONWebSignatureSerializer as Serializer
+import redis
+from flask import current_app
+from flask_login import UserMixin
+from marshmallow import fields
 from sqlalchemy.dialects.mysql import DOUBLE
 
-from flask import current_app
-from flask_user import UserMixin
-from marshmallow import fields
-
-from mcp import db, ma, bcrypt
-from mcp.main.models import BaseModel, Task
-from mcp.groups.models import groups_schema
-
-
-# @user_manager.user_loader
-# def load_user(user_id):
-#     return User.query.get(int(user_id))
+from mcp import bcrypt, db, ma
+from mcp.groups.models import GroupSchema
+from mcp.main.models import BaseModel, Task, utcnow
 
 
 class User(BaseModel, UserMixin):
@@ -38,13 +30,13 @@ class User(BaseModel, UserMixin):
                            default='default.jpg')
     password = db.Column(db.String(60), nullable=False, server_default='')
     nfc_id = db.Column(db.String(20), nullable=True, default=None, unique=True)
-    join_date = db.Column(db.DateTime, nullable=True, default=datetime.utcnow)
+    join_date = db.Column(db.DateTime, nullable=True, default=utcnow)
     background_check_date = db.Column(db.DateTime, nullable=True)
     last_seen = db.Column(db.DateTime)
 
     active = db.Column('is_active', db.Boolean(), nullable=False,
                        server_default='1')
-    updated_date = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_date = db.Column(db.DateTime, default=utcnow)
 
     # Relationships
     roles = db.relationship('Role', secondary='user_roles')
@@ -52,51 +44,27 @@ class User(BaseModel, UserMixin):
                                     lazy='dynamic')
     tasks = db.relationship('Task', backref='user', lazy='dynamic')
 
-    def __eq__(self, user2):
-        if not isinstance(user2, User):
-            # don't attempt to compare against unrelated types
-            return NotImplemented
-
-        for item in self.__dict__:
-            if item == '_sa_instance_state':
-                continue
-            try:
-                if getattr(self, item) != getattr(user2, item):
-                    # print(f"{item} : {getattr(self, item)} : {getattr(user2, item)} ")
-                    return False
-            except AttributeError:
-                return False
-
-        return True
+    @property
+    def is_active(self):
+        return bool(self.active)
 
     def set_updated_date(self):
-        self.updated_date = datetime.utcnow()
+        self.updated_date = utcnow()
 
     def set_password(self, password):
-        hashed_password = bcrypt.generate_password_hash(password) \
-                        .decode('utf-8')
-        self.password = hashed_password
-        # db.session.commit()
+        self.password = bcrypt.generate_password_hash(password).decode("utf-8")
 
     def check_password(self, password):
-        match = bcrypt.check_password_hash(self.password, password)
-        return match
-
-    def get_reset_token(self, expires_sec=1800):
-        s = Serializer(current_app.config['SECRET_KEY'], expires_sec)
-        return s.dumps({'user_id': self.id}).decode('utf-8')
+        if not self.password:
+            return False
+        try:
+            return bcrypt.check_password_hash(self.password, password)
+        except ValueError:
+            # Malformed stored hash or a password longer than bcrypt accepts.
+            return False
 
     def get_role_names(self):
         return [role.name for role in self.roles]
-
-    @staticmethod
-    def verify_reset_token(token):
-        s = Serializer(current_app.config['SECRET_KEY'])
-        try:
-            user_id = s.loads(token)['user_id']
-        except Exception:
-            return None
-        return User.query.get(user_id)
 
     def add_notification(self, name, data):
         self.notifications.filter_by(name=name).delete()
@@ -106,16 +74,15 @@ class User(BaseModel, UserMixin):
 
     def launch_task(self, name, description, timeout, *args, **kwargs):
         try:
-            rq_job = current_app.task_queue.enqueue(name, job_timeout=timeout,
-                                                    *args, **kwargs)
+            rq_job = current_app.task_queue.enqueue(name, *args, job_timeout=timeout, **kwargs)
             task = Task(id=rq_job.get_id(), name=name, description=description,
                         user=self)
             db.session.add(task)
-            
             return task
 
         except redis.exceptions.ConnectionError:
             current_app.logger.error("Could not connect to Redis Server", exc_info=sys.exc_info())
+            return None
 
 
     def get_tasks_in_progress(self):
@@ -138,20 +105,18 @@ class User(BaseModel, UserMixin):
         """
         remove the user from a group.
         """
-        try:
+        if group in self.groups:
             self.groups.remove(group)
             self.set_updated_date()
-        except ValueError:
-            pass
 
     def set_groups(self, groups):
         """
         set the user's groups.
         """
-        if not self.groups == groups:
+        if self.groups != groups:
             self.groups = groups
             self.set_updated_date()
-            
+
     def __repr__(self):
         return(f"User('{self.username}', '{self.email}', "
                f"'{self.image_file}', '{self.join_date}')")
@@ -184,24 +149,10 @@ users_roles = db.Table(
 )
 
 
-# class UserRoles(db.Model):
-#     """
-#     Links users to their roles.
-#     """
-#     __tablename__ = 'user_roles'
-#     __table_args__ = {'extend_existing': True}
-
-#     id = db.Column(db.Integer(), primary_key=True)
-#     user_id = db.Column(db.Integer(), db.ForeignKey('user.id',
-#                                                     ondelete='CASCADE'))
-#     role_id = db.Column(db.Integer(), db.ForeignKey('roles.id',
-#                                                     ondelete='CASCADE'))
-
-
 # Schema for API JSON serialization
 class RoleSchema(ma.Schema):
-    class Meta:
-        fields = ('id', 'name')
+    id = fields.Integer()
+    name = fields.String()
 
 
 role_schema = RoleSchema()
@@ -209,17 +160,24 @@ roles_schema = RoleSchema(many=True)
 
 
 class UserSchema(ma.Schema):
-    class Meta:
-        fields = ('id', 'username', 'email', 'email_confirmed_at', 'first_name',
-                  'last_name', 'birthdate', 'image_file', 'nfc_id', 'join_date',
-                  'last_seen', 'active', 'groups', 'roles', '_links')
-
-    roles = fields.Nested(roles_schema)
-    groups = fields.Nested(groups_schema)
+    id = fields.Integer()
+    username = fields.String()
+    email = fields.String()
+    email_confirmed_at = fields.DateTime()
+    first_name = fields.String()
+    last_name = fields.String()
+    birthdate = fields.Date()
+    image_file = fields.String()
+    nfc_id = fields.String()
+    join_date = fields.DateTime()
+    last_seen = fields.DateTime()
+    active = fields.Boolean()
+    groups = fields.List(fields.Nested(GroupSchema))
+    roles = fields.List(fields.Nested(RoleSchema))
 
     _links = ma.Hyperlinks({
-        "self": ma.URLFor("users.api_user", user_id="<id>"),
-        "collection": ma.URLFor("users.api_users")
+        "self": ma.URLFor("users.api_user", values={"user_id": "<id>"}),
+        "collection": ma.URLFor("users.api_users"),
     })
 
 

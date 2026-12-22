@@ -1,0 +1,25 @@
+[Unit]
+Description=MakeICT MCP background worker (Wild Apricot sync jobs)
+Wants=network-online.target MCP-Server-redis.service
+After=network-online.target MCP-Server-redis.service MCP-Server-migrate.service
+Requires=MCP-Server-migrate.service
+
+[Container]
+ContainerName=mcp-server-worker
+Image=ghcr.io/jvishnefske/mcp-server:main
+AutoUpdate=registry
+Network=makeict.network
+EnvironmentFile=/etc/makeict/MCP-Server.env
+Exec=rq worker mcp-tasks
+Volume=mcp-server-data:/var/lib/mcp:U,Z
+UserNS=auto
+User=10001
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

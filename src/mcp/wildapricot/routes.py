@@ -1,110 +1,65 @@
-from flask import render_template, url_for, flash, redirect, request, Blueprint, json, current_app
-from flask_user import (roles_required, login_required, current_user)
-from datetime import datetime, timedelta
-from marshmallow import Schema, fields, ValidationError, pre_load
+from datetime import timedelta
+
+from flask import Blueprint, jsonify, render_template, request
+from marshmallow import ValidationError
 
 from mcp import db
+from mcp.auth import current_user, roles_required
+from mcp.main.models import utcnow
 from mcp.users.models import User
-from mcp.logs.models import Log, LogLevel, log_schema
-from mcp.wildapricot.models import WildapricotUser, WildapricotGroup
-from mcp.wildapricot.models import wildapricot_user_schema
-from mcp.wildapricot.functions import pull_groups
-from mcp.config import Config, settings
-from mcp.groups.models import Group
-from mcp.groups.routes import create_group, get_groups
+from mcp.wildapricot.models import WildapricotUser, wildapricot_user_schema
+from mcp.wildapricot.schemas import parse_rpc_payload, pull_request_schema, push_request_schema
 
-from .wildapricot_api import WaApiClient
+wildapricot = Blueprint("wildapricot", __name__, template_folder="templates")
 
-wildapricot = Blueprint('wildapricot', __name__, template_folder='templates')
+PULL_TASK = "mcp.wildapricot.functions.pull_users_task"
+PUSH_TASK = "mcp.wildapricot.functions.push_users_task"
 
-import mcp.wildapricot.cli
 
-@wildapricot.route("/admin/wildapricot", methods=['GET', 'POST'])
+@wildapricot.get("/admin/wildapricot")
 @roles_required("admin")
 def adm_wildapricot():
-    users = []
-    # get users who have local changes that haven't been synced to WA
-    updated_users = WildapricotUser.query.join(User, WildapricotUser.mcp_user_id==User.id)\
-            .add_columns(User.updated_date, User.id, WildapricotUser.last_sync_time, WildapricotUser.mcp_user_id)\
-            .filter(User.updated_date > WildapricotUser.last_sync_time)
-    for wa_user in updated_users:
-        mcp_user = User.query.get(wa_user.mcp_user_id)
-        print(mcp_user.email)
-        users.append(mcp_user)
-        
-    return render_template('wildapricot_admin_page.html', title="Wildapricot", unsynced_users=users)
+    # users who have local changes that haven't been synced to WA
+    unsynced = User.query.join(WildapricotUser, WildapricotUser.mcp_user_id == User.id) \
+        .filter(User.updated_date > WildapricotUser.last_sync_time).all()
+    return render_template("wildapricot_admin_page.html", title="Wildapricot", unsynced_users=unsynced)
 
 
-@wildapricot.route("/rpc/wildapricot/pull", methods=['POST'])
+def _launch(task_name, description, timeout, **kwargs):
+    if current_user.get_task_in_progress(task_name):
+        return jsonify({"status": "failure", "error": "a task of this kind is already running"}), 409
+    if current_user.launch_task(task_name, description, timeout, **kwargs) is None:
+        return jsonify({"status": "failure", "error": "task queue unavailable"}), 503
+    db.session.commit()
+    return jsonify({"status": "success"})
+
+
+@wildapricot.post("/rpc/wildapricot/pull")
+@roles_required("admin")
 def rpc_wildapricot_pull():
-    if request.method == 'POST':
-        pull_groups()
-
-        json_data = request.get_json()
-        user_ids = updated_since = None
-        if json_data:
-            print(json_data)
-            if 'user_ids' in json_data.keys():
-                user_ids = json_data['user_ids']
-                print('>>>>>>>>>>>>>>>>>>',user_ids)
-            if 'updated_since'  in json_data.keys():
-                updated_since = datetime.today() - timedelta(days=json_data['updated_since'])
-        # updated_since = datetime.today()-timedelta(days=1)
-
-        if current_user.get_task_in_progress('mcp.wildapricot.functions.pull_users_task'):
-            flash('A pull task is currently in progress', 'warning')
-            data = {'status': 'failure'}
-            status = 400
-        else:
-            current_user.launch_task('mcp.wildapricot.functions.pull_users_task',
-                                     'Pulling user info from WA: ', 600,
-                                     user_ids=user_ids, updated_since=updated_since)
-            db.session.commit()
-            data = {'status': 'success'}
-            status = 200
-
-        response = current_app.response_class(
-            response=json.dumps(data),
-            status=status,
-            mimetype='application/json'
-        )
-
-        return response
+    try:
+        options = parse_rpc_payload(pull_request_schema, request.get_json(silent=True))
+    except ValidationError as err:
+        return jsonify({"status": "failure", "error": err.messages}), 422
+    updated_since = None
+    if options.get("updated_since") is not None:
+        updated_since = utcnow() - timedelta(days=options["updated_since"])
+    return _launch(PULL_TASK, "Pulling user info from WA: ", 600,
+                   user_ids=options.get("user_ids"), updated_since=updated_since)
 
 
-@wildapricot.route("/rpc/wildapricot/push", methods=['POST'])
+@wildapricot.post("/rpc/wildapricot/push")
+@roles_required("admin")
 def rpc_wildapricot_push():
-    if request.method == 'POST':
-        pull_groups()
-
-        json_data = request.get_json()
-        user_ids = None
-        if json_data:
-            if 'user_ids' in json_data.keys():
-                user_ids = json_data['user_ids']
-
-        if current_user.get_task_in_progress('mcp.wildapricot.functions.push_users_task'):
-            flash('A push task is currently in progress', 'warning')
-            data = {'status': 'failure'}
-            status = 400
-        else:
-            current_user.launch_task('mcp.wildapricot.functions.push_users_task',
-                                     'Pushing user info to WA: ', 180,
-                                     user_ids=user_ids)
-            db.session.commit()
-            data = {'status': 'success'}
-            status = 200
-
-        response = current_app.response_class(
-            response=json.dumps(data),
-            status=status,
-            mimetype='application/json'
-        )
-
-        return response
+    try:
+        options = parse_rpc_payload(push_request_schema, request.get_json(silent=True))
+    except ValidationError as err:
+        return jsonify({"status": "failure", "error": err.messages}), 422
+    return _launch(PUSH_TASK, "Pushing user info to WA: ", 180, user_ids=options.get("user_ids"))
 
 
-@wildapricot.route("/api/wildapricot/users/<user_id>", methods=['GET'])
+@wildapricot.get("/api/wildapricot/users/<int:user_id>")
+@roles_required("admin")
 def api_wildapricot_user(user_id):
-    wa_user = WildapricotUser.query.filter_by(mcp_user_id=user_id).first()
-    return wildapricot_user_schema.dumps(wa_user)
+    wa_user = WildapricotUser.query.filter_by(mcp_user_id=user_id).first_or_404()
+    return jsonify(wildapricot_user_schema.dump(wa_user))

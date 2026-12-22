@@ -1,0 +1,18 @@
+[Unit]
+Description=Redis job queue for the MakeICT MCP worker
+
+[Container]
+ContainerName=mcp-redis
+Image=docker.io/library/redis:7.4-alpine
+AutoUpdate=registry
+Network=makeict.network
+UserNS=auto
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

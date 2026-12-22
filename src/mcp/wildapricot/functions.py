@@ -1,252 +1,224 @@
-from datetime import datetime
+from functools import lru_cache
+
+from flask import current_app
 from sqlalchemy.exc import PendingRollbackError
 
 from mcp import db
-from mcp.users.models import User
-from mcp.config import settings
 from mcp.groups.models import Group
-from mcp.main.tasks import set_task_progress, run_as_task
+from mcp.main.models import utcnow
+from mcp.main.tasks import run_as_task, set_task_progress
+from mcp.users.models import User
+from mcp.wildapricot.models import WildapricotGroup, WildapricotUser
 
 from .wildapricot_api import WaApiClient
-from mcp.wildapricot.models import WildapricotUser, WildapricotGroup
 
-WA_API = WaApiClient(settings.get('wildapricot', 'client_id'), 
-                     settings.get('wildapricot', 'client_secret'))
+INACTIVE_LEVELS = {"Non-Member", "Recurring donor ($10/mo x 12)"}
+ACTIVE_STATUSES = {"Active", "PendingRenewal"}
+MAX_USERNAME = 50
 
-WA_API.authenticate_with_apikey(settings.get('wildapricot', 'api_key'))
+
+@lru_cache(maxsize=1)
+def _client(client_id, client_secret, api_key):
+    client = WaApiClient(client_id, client_secret)
+    client.authenticate_with_apikey(api_key)
+    return client
+
+
+def wa_api():
+    """Authenticated Wild Apricot client, created on first use (never at import time)."""
+    config = current_app.config
+    if not config.get("WA_API_KEY"):
+        raise RuntimeError("MCP_WA_API_KEY is not configured")
+    return _client(config.get("WA_CLIENT_ID"), config.get("WA_CLIENT_SECRET"), config["WA_API_KEY"])
+
+
+def build_contact_filter(updated_since=None, wa_ids=()):
+    """Build the URL-encoded ``$filter`` expression for ``Contacts``.
+
+    ``updated_since`` is an already formatted WA date string; ``wa_ids`` are integers.
+    """
+    parts = []
+    if updated_since:
+        parts.append(f"'Profile%20last%20updated'%20ge%20{updated_since}")
+    ids = [int(wa_id) for wa_id in wa_ids]
+    if ids:
+        parts.append("(" + "%20OR%20".join(f"'Id'%20eq%20{wa_id}%20" for wa_id in ids) + ")")
+    return "%20AND%20".join(parts)
+
+
+def is_active_member(contact):
+    """Door access needs a paying level, an active status and no suspension."""
+    level = contact.get("MembershipLevel")
+    if not isinstance(level, dict):
+        return False
+    return (level.get("Name") not in INACTIVE_LEVELS
+            and contact.get("Status") in ACTIVE_STATUSES
+            and not contact.get("Suspended member", False))
+
+
+def default_username(contact):
+    return f"{contact.get('FirstName') or ''}{contact.get('LastName') or ''}{contact['Id']}"[:MAX_USERNAME]
+
+
+def flatten_fields(contact):
+    return {field["FieldName"]: field.get("Value") for field in contact.get("FieldValues", [])}
 
 
 def pull_groups():
-    wa_groups = WA_API.GetMemberGroups()
+    api = wa_api()
+    synced = {group.wildapricot_group_id: group for group in WildapricotGroup.query.all()}
 
-    previously_synced_group_ids = [group.wildapricot_group_id for group in WildapricotGroup.query.all()]
-    # print(previously_synced_group_ids)
-
-    for wa_group in wa_groups:
-        is_new_group = False
-        # print(wa_group)
-        if wa_group['Id'] in previously_synced_group_ids:
-            # print(f"Updating existing group")
-            # mcp_group_id = WildapricotGroup.query.filter_by(wildapricot_group_id=wa_group['Id'])[0].mcp_group_id
-            mcp_group_id = WildapricotGroup.query.get(wa_group['Id']).mcp_group_id
-            mcp_group = Group.query.get(mcp_group_id)
-
-        else:
-            is_new_group = True
-            # print(f"Creating new group")
+    for wa_group in api.GetMemberGroups():
+        link = synced.get(wa_group["Id"])
+        mcp_group = db.session.get(Group, link.mcp_group_id) if link else None
+        if mcp_group is None:
             mcp_group = Group()
-
-        mcp_group.name = wa_group['Name']
-        mcp_group.description = wa_group['Description']
-
+        mcp_group.name = wa_group["Name"]
+        mcp_group.description = wa_group["Description"]
         db.session.add(mcp_group)
 
-        if is_new_group:
+        if link is None:
             db.session.commit()
-            new_wa_group = WildapricotGroup(id=wa_group['Id'])
-            # new_wa_group.id = wa_group['Id']
-            new_wa_group.wildapricot_group_id = wa_group['Id']
-            new_wa_group.mcp_group_id = mcp_group.id
-            db.session.add(new_wa_group)
+            db.session.add(WildapricotGroup(id=wa_group["Id"], wildapricot_group_id=wa_group["Id"],
+                                            mcp_group_id=mcp_group.id))
 
     db.session.commit()
 
 
-def pull_users(user_ids=None, updated_since=None):
-    # Build the filter string
-    print("user ids:", user_ids)
-    print("updated since: ", updated_since)
-    set_task_progress(0)
-    if updated_since:
-        wa_updated_since = WA_API.DateTimeToWADate(updated_since)
-        query_filter = f"'Profile%20last%20updated'%20ge%20{wa_updated_since}"
-    else:
-        query_filter = ""
-    if user_ids:
-        wa_ids = []
-        for mcp_id in user_ids:
-            try:
-                wa_id = WildapricotUser.query.filter_by(mcp_user_id=mcp_id)[0].wildapricot_user_id
-                wa_ids.append(wa_id)
-            except IndexError:
-                continue
-        if user_ids and not wa_ids:  #  MCP ids were provided but no corresponding WA ids were found
-            set_task_progress(100, 'failed')
-            return False
-        if wa_ids:
-            if query_filter:
-                query_filter += "%20AND%20"
-            query_filter += "("
-            first = True
-            for wa_id in wa_ids:
-                if not first:
-                    query_filter += "%20OR%20"
-                query_filter += f"'Id'%20eq%20{wa_id}%20"
-                first = False
-            query_filter += ")"
-    print(query_filter)
-    contacts = WA_API.GetFilteredContacts(query_filter)
-    print(len(contacts))
+def _commit():
+    try:
+        db.session.commit()
+    except PendingRollbackError:
+        db.session.rollback()
 
-    previously_synced_user_ids = [user.wildapricot_user_id for user in WildapricotUser.query.all()]
+
+def _apply_contact(api, mcp_user, contact, fields):
+    mcp_user.first_name = contact["FirstName"]
+    mcp_user.last_name = contact["LastName"]
+    mcp_user.email = contact["Email"]
+    if fields.get("DOB"):
+        mcp_user.birthdate = api.WADateToDateTime(fields["DOB"])
+    if fields.get("KeyID"):
+        mcp_user.nfc_id = fields["KeyID"]
+    if fields.get("Background Check Date"):
+        mcp_user.background_check_date = api.WADateToDateTime(fields["Background Check Date"])
+    mcp_user.active = is_active_member(contact)
+
+
+def _sync_groups(mcp_user, fields, is_new_user):
+    synced_wa_group_ids = []
+    for group in fields.get("Group participation") or []:
+        synced_wa_group_ids.append(group["Id"])
+        link = db.session.get(WildapricotGroup, group["Id"])
+        mcp_group = db.session.get(Group, link.mcp_group_id) if link else None
+        if mcp_group is not None:
+            mcp_group.add_user(mcp_user)
+
+    if not is_new_user:
+        # Remove the user from any WA groups that they are no longer a part of
+        links = {link.mcp_group_id: link.id for link in WildapricotGroup.query.all()}
+        for group in list(mcp_user.groups):
+            if group.id in links and links[group.id] not in synced_wa_group_ids:
+                group.rm_user(mcp_user)
+
+
+def pull_users(user_ids=None, updated_since=None):
+    api = wa_api()
+    set_task_progress(0)
+    wa_ids = []
+    for mcp_id in user_ids or []:
+        link = WildapricotUser.query.filter_by(mcp_user_id=mcp_id).first()
+        if link is not None:
+            wa_ids.append(link.wildapricot_user_id)
+    if user_ids and not wa_ids:  # MCP ids were provided but no corresponding WA ids were found
+        set_task_progress(100, "failed")
+        return False
+
+    since = api.DateTimeToWADate(updated_since) if updated_since else None
+    contacts = api.GetFilteredContacts(build_contact_filter(since, wa_ids))
+    current_app.logger.info("Pulled %d contacts from Wild Apricot", len(contacts))
 
     for num, contact in enumerate(contacts, start=1):
-        # if num > 100:
-        #     assert(3 == 2)
-        # Create a new user or update an existing user based on WA contact fields
         set_task_progress(int((num / len(contacts)) * 100))
-        is_new_user = False
-        flattened_fields = {}
-        for field in contact['FieldValues']:
-            flattened_fields[field['FieldName']] = field['Value']
-
-        wa_user = None
-
-        if contact['Id'] in previously_synced_user_ids:
-            print('Updating previously synced user')
-            # print(contact)
-            wa_user = WildapricotUser.query.filter_by(wildapricot_user_id=contact['Id'])[0]
-            mcp_user = User.query.get(wa_user.mcp_user_id)
-        else:
-            default_username = contact['FirstName'] + contact['LastName'] + str(contact['Id'])
-            if len(default_username) > 50:
-                default_username = default_username[0:49]
-            print(f"Creating new user {default_username}")
-            is_new_user = True
-            mcp_user = User()
-            mcp_user.username = default_username
-
-        # Pull basic fields    
-        mcp_user.first_name = contact['FirstName']
-        mcp_user.last_name = contact['LastName']
-        print(contact['Email'])
-        if not contact['Email']:
-            db.session.rollback()
-            print(f"WA Contact #{contact['Id']} has no email address. Skipping account creation.")
+        if not contact.get("Email"):
+            current_app.logger.info("WA Contact #%s has no email address; skipping", contact["Id"])
             continue
-        mcp_user.email = contact['Email']      
-        if flattened_fields['DOB']:
-            mcp_user.birthdate = WA_API.WADateToDateTime(flattened_fields['DOB'])
-        if flattened_fields['KeyID']:
-            mcp_user.nfc_id = flattened_fields['KeyID']
-        if flattened_fields['Background Check Date']:
-            mcp_user.background_check_date = flattened_fields['Background Check Date']
+        fields = flatten_fields(contact)
 
-        # Set active status
-        mcp_user.active = False
-        if 'MembershipLevel' in contact.keys():
-            valid_level = not (contact['MembershipLevel']['Name'] == 'Non-Member' or \
-                            contact['MembershipLevel']['Name'] == 'Recurring donor ($10/mo x 12)')
-            valid_status = contact['Status'] == 'Active' or \
-                        contact['Status'] == 'PendingRenewal'
-            if 'Suspended member' in contact.keys(): 
-                suspended = contact['Suspended member']
-            else:
-                suspended = False
+        wa_user = WildapricotUser.query.filter_by(wildapricot_user_id=contact["Id"]).first()
+        mcp_user = db.session.get(User, wa_user.mcp_user_id) if wa_user else None
+        is_new_user = mcp_user is None
+        if is_new_user:
+            mcp_user = User(username=default_username(contact))
 
-            if valid_level and valid_status and not suspended:
-                mcp_user.active = True
+        _apply_contact(api, mcp_user, contact, fields)
 
         if is_new_user:
-            mcp_user.last_sync_time = datetime.utcnow()
             db.session.add(mcp_user)
-            try:
-                db.session.commit()
-            except PendingRollbackError:
-                db.session.rollback()
+            _commit()
 
-        synced_wa_group_ids = []
-        if 'Group participation' in flattened_fields:
-            for group in flattened_fields['Group participation']:
-                synced_wa_group_ids.append(group['Id'])
-                # mcp_group_id = WildapricotGroup.query.filter_by(wildapricot_group_id=group['Id'])[0].mcp_group_id
-                mcp_group_id = WildapricotGroup.query.get(group['Id']).mcp_group_id
-                mcp_group = Group.query.get(mcp_group_id)
-                mcp_group.add_user(mcp_user)
-                print(f"Adding {mcp_user.first_name} {mcp_user.last_name} to {group['Label']}")
+        _sync_groups(mcp_user, fields, is_new_user)
 
-        if is_new_user:
-            # Create a database entry to link the MCP user id with the WA user id
-            wa_user = WildapricotUser(id=contact['Id'])
-            wa_user.wildapricot_user_id = contact['Id']
-            wa_user.mcp_user_id = mcp_user.id
-            wa_user.last_sync_time = datetime.utcnow()
+        if wa_user is None:
+            wa_user = WildapricotUser(id=contact["Id"], wildapricot_user_id=contact["Id"], mcp_user_id=mcp_user.id)
             db.session.add(wa_user)
-        else:
-            # Remove the user from any WA groups that they are no longer a part of
-            groups_from_wa = [group.mcp_group_id for group in WildapricotGroup.query.all()]
-
-            for group in mcp_user.groups:
-                if group.id in groups_from_wa:
-                    # wa_group_id = WildapricotGroup.query.filter_by(mcp_group_id=group.id)[0].wildapricot_group_id
-                    wa_group_id = WildapricotGroup.query.join(Group).filter(Group.id==group.id).first().id
-                    if not wa_group_id in synced_wa_group_ids:
-                        group.rm_user(mcp_user)
-                        print(f"Removing {mcp_user.first_name} {mcp_user.last_name} from {group.name}")
-
-        wa_user.last_sync_time = datetime.utcnow()
-
-        try:
-            db.session.commit()
-        except PendingRollbackError:
-            db.session.rollback()
+        wa_user.last_sync_time = utcnow()
+        _commit()
     set_task_progress(100)
     return True
 
 
+def sync_groups_then_pull_users(*args, **kwargs):
+    pull_groups()
+    return pull_users(*args, **kwargs)
+
+
 def pull_users_task(*args, **kwargs):
-    run_as_task(pull_users, *args, **kwargs)
+    run_as_task(sync_groups_then_pull_users, *args, **kwargs)
+
+
+def _update_contact_fields(api, wa_contact, mcp_user, wa_group_ids):
+    wa_contact["FirstName"] = mcp_user.first_name
+    wa_contact["LastName"] = mcp_user.last_name
+    wa_contact["Email"] = mcp_user.email
+    for field in wa_contact["FieldValues"]:
+        if field["FieldName"] == "DOB" and mcp_user.birthdate:
+            field["Value"] = api.DateTimeToWADate(mcp_user.birthdate)
+        if field["FieldName"] == "KeyID":
+            field["Value"] = mcp_user.nfc_id
+        if field.get("SystemCode") == "Groups":
+            field["Value"] = [{"Id": group_id} for group_id in wa_group_ids]
+        if field["FieldName"] == "Background Check Date" and mcp_user.background_check_date:
+            field["Value"] = api.DateTimeToWADate(mcp_user.background_check_date)
 
 
 def push_users(user_ids):
+    api = wa_api()
+    user_ids = list(user_ids or [])
+    links = {link.mcp_group_id: link.id for link in WildapricotGroup.query.all()}
     for num, user_id in enumerate(user_ids, start=1):
-        set_task_progress(int(num-1 / len(user_ids)) * 100)
-        mcp_user = User.query.get(user_id)
-        try:
-            wa_contact = WA_API.GetContactById(WildapricotUser.query.filter_by(mcp_user_id=user_id)[0].wildapricot_user_id)
-        except IndexError:  # MCP user is not associated with a WA contact
-            return False
-
-        if not WildapricotUser.query.filter_by(wildapricot_user_id=wa_contact['Id']):
+        set_task_progress(int(((num - 1) / len(user_ids)) * 100))
+        mcp_user = db.session.get(User, user_id)
+        wa_user = WildapricotUser.query.filter_by(mcp_user_id=user_id).first()
+        if mcp_user is None or wa_user is None:  # not associated with a WA contact
             continue
 
-        groups_from_wa = [group.mcp_group_id for group in WildapricotGroup.query.all()]
+        wa_contact = api.GetContactById(wa_user.wildapricot_user_id)
+        wa_group_ids = [links[group.id] for group in mcp_user.groups if group.id in links]
+        _update_contact_fields(api, wa_contact, mcp_user, wa_group_ids)
 
-        print(wa_contact)
+        api.UpdateContact(wa_contact["Id"], wa_contact)
+        wa_user.last_sync_time = utcnow()
+        db.session.commit()
 
-        # Set Wildapricot Groups
-        wa_group_ids = []
-        for group in mcp_user.groups:
-            if group.id in groups_from_wa:
-                wa_group_id = WildapricotGroup.query.join(Group).filter(Group.id==group.id).first().id
-                wa_group_ids.append(wa_group_id)
-        # WA_API.SetMemberGroups(wa_contact['Id'], wa_group_ids, append=False)
-   
-        wa_contact['FirstName'] = mcp_user.first_name
-        wa_contact['LastName'] = mcp_user.last_name
-        wa_contact['Email'] = mcp_user.email
-        for field in wa_contact['FieldValues']:
-            if field['FieldName'] == 'DOB' and mcp_user.birthdate:
-                field['Value'] = WA_API.DateTimeToWADate(mcp_user.birthdate)
-            if field['FieldName'] == 'KeyID':
-                field['Value'] = mcp_user.nfc_id
-            if field["SystemCode"] == "Groups":
-                field["Value"].clear()
-                for group_id in wa_group_ids:
-                    field["Value"].append({'Id': group_id})
-            if field['FieldName'] == "Background Check Date":
-                if mcp_user.background_check_date:
-                    field['Value'] = WA_API.DateTimeToWADate(
-                                        mcp_user.background_check_date)
+    set_task_progress(100)
+    return True
 
-        WA_API.UpdateContact(wa_contact['Id'], wa_contact)
-        wa_user = WildapricotUser.query.filter_by(wildapricot_user_id=wa_contact['Id'])[0]
-        wa_user.last_sync_time = datetime.utcnow()
 
-        set_task_progress(100)
-
-        return True
+def sync_groups_then_push_users(*args, **kwargs):
+    pull_groups()
+    return push_users(*args, **kwargs)
 
 
 def push_users_task(*args, **kwargs):
-    run_as_task(push_users, *args, **kwargs)
+    run_as_task(sync_groups_then_push_users, *args, **kwargs)

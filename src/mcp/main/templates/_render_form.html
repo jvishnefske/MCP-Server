@@ -50,7 +50,7 @@
         {% endif%}
         {% if filename%}
           <div class="input-group-append">
-            <a id="{{ field.id + '_down_btn' }}" type="button" href="{{ url_for('static', filename= folder + filename)}}" download class="btn btn-secondary btn-sm border-left fas fa-file-download" style="line-height: 1.5"></a>
+            <a id="{{ field.id + '_down_btn' }}" type="button" href="{{ url_for('users.profile_pic', filename=filename) }}" download class="btn btn-secondary btn-sm border-left fas fa-file-download" style="line-height: 1.5"></a>
           </div>
         {% endif %}
           <div class="input-group-append">
@@ -97,7 +97,7 @@
             {% elif field.type=='FileField' %}
               <div class="form-row">
                 <div class="col-md-12">
-                    {{ render_file_field(form.picture, camera=True, filename=form.picture.data, folder='/profile_pics/') }}
+                    {{ render_file_field(form.picture, camera=True, filename=form.picture.data) }}
                 </div>
                 {% include '_camera_modal.html' %}
               </div>
