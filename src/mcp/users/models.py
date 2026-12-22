@@ -1,5 +1,4 @@
 import json
-import sys
 from time import time
 
 import redis
@@ -75,14 +74,12 @@ class User(BaseModel, UserMixin):
     def launch_task(self, name, description, timeout, *args, **kwargs):
         try:
             rq_job = current_app.task_queue.enqueue(name, *args, job_timeout=timeout, **kwargs)
-            task = Task(id=rq_job.get_id(), name=name, description=description,
-                        user=self)
-            db.session.add(task)
-            return task
-
         except redis.exceptions.ConnectionError:
-            current_app.logger.error("Could not connect to Redis Server", exc_info=sys.exc_info())
+            current_app.logger.exception("Could not connect to Redis Server")
             return None
+        task = Task(id=rq_job.get_id(), name=name, description=description, user=self)
+        db.session.add(task)
+        return task
 
 
     def get_tasks_in_progress(self):

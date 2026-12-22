@@ -1,5 +1,3 @@
-import sys
-
 import click
 from flask import current_app
 from flask.cli import with_appcontext
@@ -17,11 +15,11 @@ def invoke_with_catch(self, ctx, original_invoke):
     try:
         current_app.logger.info("Running command '%s' with params %s", name, ctx.params)
         result = original_invoke(self, ctx)
-        current_app.logger.debug("Completed command '%s'", name)
-        return result
     except Exception as exc:
-        current_app.logger.error("Command '%s' failed with exception:", name, exc_info=sys.exc_info())
+        current_app.logger.exception("Command '%s' failed", name)
         raise click.ClickException(f"Failed to invoke {name} command") from exc
+    current_app.logger.debug("Completed command '%s'", name)
+    return result
 
 
 class CLICommandInvoker(click.Command):
