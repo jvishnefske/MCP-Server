@@ -47,6 +47,20 @@ def test_handle_message_ack_and_verify():
     assert calls == [(3, "ABC123")]
 
 
+def test_handle_message_log():
+    entries = []
+
+    def record(entry):
+        entries.append(entry)
+        return entry.get("ok") is True
+
+    assert handle_message('{"message": "log", "entry": {"ok": true}}', None, record) == {"message": "ack"}
+    assert handle_message('{"message": "log", "entry": {"ok": false}}', None, record) == INVALID
+    assert entries == [{"ok": True}, {"ok": False}]
+    # Without a recorder (the HTTP side), log messages are not part of the protocol.
+    assert handle_message('{"message": "log", "entry": {"ok": true}}', None) == INVALID
+
+
 def _door(app):
     group = Group(name="Members")
     client = Client(client_id=7, name="Front door", groups=[group])

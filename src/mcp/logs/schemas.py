@@ -1,4 +1,4 @@
-"""Validation of log entries posted by door clients (``POST /api/logs/``)."""
+"""Validation of log entries door clients send over their socket (``{"message": "log", "entry": ...}``)."""
 from marshmallow import Schema, ValidationError, fields, pre_load, validate
 
 from mcp.logs.models import LogLevel

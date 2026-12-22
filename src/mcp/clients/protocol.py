@@ -1,4 +1,4 @@
-"""Pure parsing/validation for the door-client protocol (HTTP verify + websocket).
+"""Pure parsing/validation for the door-client protocol (HTTP verify + websocket messages).
 
 Kept free of Flask and the database so it can be unit tested and fuzzed directly.
 """
@@ -70,10 +70,12 @@ def parse_message(raw):
     return message
 
 
-def handle_message(raw, verify):
+def handle_message(raw, verify, record_log=None):
     """Return the response dict for one websocket frame.
 
     ``verify(client_id, nfc_id) -> bool`` performs the authorisation lookup.
+    ``record_log(entry) -> bool`` stores a ``{"message": "log", "entry": {...}}`` event; without
+    it, log messages are invalid.
     """
     try:
         message = parse_message(raw)
@@ -84,6 +86,8 @@ def handle_message(raw, verify):
             client_id = parse_client_id(message.get("client_id"))
             nfc_id = parse_nfc_id(message.get("nfc_id"))
             return {"authorized": "true" if verify(client_id, nfc_id) else "false"}
+        if kind == "log" and record_log is not None:
+            return dict(ACK) if record_log(message.get("entry")) else dict(INVALID)
     except ProtocolError:
         return dict(INVALID)
     return dict(INVALID)

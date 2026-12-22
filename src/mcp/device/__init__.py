@@ -4,21 +4,25 @@ Door clients are not browsers: they hold no session cookie and send no CSRF toke
 authenticates with the client's own API token (``Authorization: Bearer <token>``), which a browser
 never attaches on its own, so a cross-site page cannot make a request in a client's name.
 
-The device application has no secret key, hence no session: nothing ambient (cookie, login) can
-authorise a request there. The browser-facing application keeps global CSRF protection for every
-one of its views; :class:`DeviceDispatcher` sends the door-client paths to this application instead.
+The device application has no session secret, hence no session: nothing ambient (cookie, login)
+can authorise a request there. It keeps CSRF protection on like the browser-facing application, and
+it has only GET endpoints (badge checks and the websocket handshake); door clients send events over
+the authenticated websocket, so a state-changing HTTP request never reaches this application without
+a CSRF token. :class:`DeviceDispatcher` sends the door-client paths here.
 """
+import secrets
+
 from flask import Flask
+from flask_wtf.csrf import CSRFProtect
 
 from mcp import db
 
 DEVICE_PATH_PREFIXES = ("/api/clients/", "/clients/socket")
-DEVICE_PATHS = frozenset({"/api/logs", "/api/logs/"})
 
 
 def is_device_path(path):
     """True for the URL paths the door clients use."""
-    return path in DEVICE_PATHS or path.startswith(DEVICE_PATH_PREFIXES)
+    return path.startswith(DEVICE_PATH_PREFIXES)
 
 
 class DeviceDispatcher:
@@ -41,6 +45,11 @@ def create_device_app(config):
     # No session: requests are authorised by the client's API token alone.
     device.config["SECRET_KEY"] = None
     device.config["SESSION_COOKIE_NAME"] = "mcp-device-unused"
+    # CSRF stays on. Its key is per process, because no CSRF token is ever issued here: any
+    # POST, PUT, PATCH or DELETE that reaches this application is refused.
+    device.config["WTF_CSRF_ENABLED"] = True
+    device.config["WTF_CSRF_SECRET_KEY"] = secrets.token_hex(32)
+    CSRFProtect(device)
     db.init_app(device)
 
     from mcp.device.routes import device_api

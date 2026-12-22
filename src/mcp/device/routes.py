@@ -61,19 +61,19 @@ def api_client_deauthorize(client_id):
     return jsonify({})
 
 
-@device_api.post("/api/logs/")
-def api_logs():
+def record_log(entry):
+    """Store one log event a door client sent over its socket; False when it is invalid."""
     try:
-        data = parse_log_payload(request.get_json(silent=True))
-    except ValidationError as err:
-        return jsonify({"Error": err.messages}), 422
+        data = parse_log_payload(entry)
+    except ValidationError:
+        return False
     db.session.add(Log(**data))
     try:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        return jsonify({"Error": "unknown user id"}), 422
-    return jsonify({"Status": "Success"})
+        return False
+    return True
 
 
 def verify_for_client(client_id):
@@ -94,7 +94,7 @@ def client_socket(ws):
                 current_app.logger.info("Closing client socket due to inactivity")
                 ws.close()
                 break
-            ws.send(current_app.json.dumps(handle_message(raw, verify)))
+            ws.send(current_app.json.dumps(handle_message(raw, verify, record_log)))
     except ConnectionClosed:
         current_app.logger.info("Client socket closed by %s", g.client.name)
     current_app.logger.info("Client socket closed")

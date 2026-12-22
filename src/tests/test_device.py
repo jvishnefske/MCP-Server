@@ -8,7 +8,7 @@ from mcp.clients.models import Client, api_token_digest
 from mcp.clients.protocol import bearer_token
 from mcp.device import DeviceDispatcher, is_device_path
 from mcp.device.auth import client_for_authorization
-from mcp.device.routes import verify_for_client
+from mcp.device.routes import record_log, verify_for_client
 from mcp.groups.models import Group
 from mcp.logs.models import Log
 from tests.conftest import TEST_PASSWORD, TestConfig, bearer, make_user
@@ -24,13 +24,12 @@ def _client(client_id=7, name="Front door"):
     return door, token
 
 
-@pytest.mark.parametrize("path", ["/api/clients/7/verify/AB", "/api/clients/7/deauthorize", "/api/logs/",
-                                  "/api/logs", "/clients/socket"])
+@pytest.mark.parametrize("path", ["/api/clients/7/verify/AB", "/api/clients/7/deauthorize", "/clients/socket"])
 def test_device_paths(path):
     assert is_device_path(path)
 
 
-@pytest.mark.parametrize("path", ["/", "/login", "/admin/clients", "/api/users", "/api/logsx", "/api/client/7",
+@pytest.mark.parametrize("path", ["/", "/login", "/admin/clients", "/api/users", "/api/logs/", "/api/client/7",
                                   "/clients", "/api/groups"])
 def test_browser_paths(path):
     assert not is_device_path(path)
@@ -44,7 +43,7 @@ def test_dispatcher_routes_by_path():
         return [b"device"]
 
     dispatcher = DeviceDispatcher(web, device)
-    assert dispatcher({"PATH_INFO": "/api/logs/"}, None) == [b"device"]
+    assert dispatcher({"PATH_INFO": "/clients/socket"}, None) == [b"device"]
     assert dispatcher({"PATH_INFO": "/login"}, None) == [b"web"]
     assert dispatcher({}, None) == [b"web"]
 
@@ -117,7 +116,20 @@ def test_device_app_has_no_session(app):
     assert app.config["SECRET_KEY"]
 
 
-def test_browser_views_keep_csrf_while_door_clients_post_logs(tmp_path):
+def test_socket_log_entries_are_validated_and_stored(app):
+    _client()
+    assert record_log({"log_level": "warning", "log_type": "Client", "event_type": "Tamper",
+                       "details": "door forced", "key_id": "AB"}) is True
+    stored = Log.query.one()
+    assert stored.event_type == "Tamper"
+    assert stored.key_id == "AB"
+    for bad in (None, "text", {"log_level": "nope"}, {"log_level": "INFO", "log_type": "Client",
+                                                       "event_type": "Boot", "source_user_id": "7"}):
+        assert record_log(bad) is False
+    assert Log.query.count() == 1
+
+
+def test_csrf_protects_browser_views_and_the_device_app(tmp_path):
     class CsrfConfig(TestConfig):
         WTF_CSRF_ENABLED = True
         SQLALCHEMY_DATABASE_URI = f"sqlite:///{tmp_path / 'csrf.db'}"
@@ -131,12 +143,15 @@ def test_browser_views_keep_csrf_while_door_clients_post_logs(tmp_path):
         # A browser form without a CSRF token is refused ...
         assert http.post("/login", data={"username": "x", "password": TEST_PASSWORD}).status_code == 400
         assert http.post("/user/forgot-password", data={"email": "a@example.org"}).status_code == 400
-        # ... while a door client authenticates with its API token instead.
-        response = http.post("/api/logs/", headers=bearer(token),
-                             json={"log_level": "INFO", "log_type": "Client", "event_type": "Boot"})
-        assert response.status_code == 200
-        assert http.post("/api/logs/", json={"log_level": "INFO", "log_type": "Client",
-                                             "event_type": "Boot"}).status_code == 401
+        # ... and so is a state-changing request to the device app, even with a valid API token.
+        # The device app has no such route of its own, so the check is shown on one added here.
+        csrf_app.device_app.add_url_rule("/api/clients/7/probe", "probe", lambda: "changed",
+                                         methods=["GET", "POST", "PUT", "DELETE"])
+        for method in (http.post, http.put, http.delete):
+            assert method("/api/clients/7/probe", headers=bearer(token)).status_code == 400
+        assert http.get("/api/clients/7/probe", headers=bearer(token)).status_code == 200
+        # Badge checks are GETs and keep working with the token.
+        assert http.get("/api/clients/7/verify/AB12", headers=bearer(token)).status_code == 200
         assert Log.query.count() == 1
         db.session.remove()
         db.drop_all()

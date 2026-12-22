@@ -26,16 +26,24 @@ def _verify(client_id, nfc_id):
     return len(nfc_id) % 2 == 0
 
 
+def _record(entry):
+    # The recorder sees only what a JSON object's "entry" held; it decides by content alone.
+    return isinstance(entry, dict) and len(entry) % 2 == 0
+
+
 def fuzz_one_input(data):
     # Frames arrive as text or binary; exercise both paths with the raw input.
-    response = handle_message(data, _verify)
+    response = handle_message(data, _verify, _record)
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         text = None
     if text is not None:
-        assert handle_message(text, _verify) == response
+        assert handle_message(text, _verify, _record) == response
         _check_bearer(text)
+    # Without a recorder, a log frame is invalid and anything else is answered the same way.
+    without_log = handle_message(data, _verify)
+    assert without_log == response or (without_log == INVALID and response in (ACK, INVALID)), response
     assert response in (ACK, INVALID, {"authorized": "true"}, {"authorized": "false"}), response
 
 
