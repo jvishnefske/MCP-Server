@@ -37,7 +37,7 @@ def test_user_api(app, admin_client):
     user = make_user("bob", "bob@example.org")
     assert admin_client.get("/api/users").get_json()[0]["username"] in {"admin", "bob"}
     assert admin_client.get(f"/api/users/{user.id}").get_json()["email"] == "bob@example.org"
-    assert admin_client.put(f"/api/users/{user.id}").status_code == 501
+    assert admin_client.put(f"/api/users/{user.id}").status_code == 405
     assert admin_client.get(f"/api/users/{user.id}/notifications?since=0").get_json() == []
 
 

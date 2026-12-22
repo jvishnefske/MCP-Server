@@ -43,10 +43,19 @@ def _find_user(username_or_email):
                                  func.lower(User.email) == value.lower())).first()
 
 
-@auth.route("/login", methods=["GET", "POST"])
+def _render_login(form):
+    return render_template("auth/login.html", title="Sign in", form=form)
+
+
+@auth.get("/login")
 def login():
     if current_user.is_authenticated:
         return redirect(url_for("main.home"))
+    return _render_login(LoginForm())
+
+
+@auth.post("/login")
+def login_submit():
     form = LoginForm()
     if form.validate_on_submit():
         user = _find_user(form.username.data)
@@ -55,10 +64,10 @@ def login():
             target = request.args.get("next")
             return redirect(target if is_safe_redirect(target) else url_for("main.home"))
         flash("Incorrect username/email and/or password.", "error")
-    return render_template("auth/login.html", title="Sign in", form=form)
+    return _render_login(form)
 
 
-@auth.route("/logout", methods=["GET", "POST"])
+@auth.get("/logout")
 def logout():
     logout_user()
     flash("You have signed out successfully.", "success")
@@ -77,9 +86,15 @@ def edit_user_profile():
     return redirect(url_for("users.account"))
 
 
-@auth.route("/user/change-password", methods=["GET", "POST"])
+@auth.get("/user/change-password")
 @login_required
 def change_password():
+    return render_template("auth/change_password.html", title="Change password", form=ChangePasswordForm())
+
+
+@auth.post("/user/change-password")
+@login_required
+def change_password_submit():
     form = ChangePasswordForm()
     if form.validate_on_submit():
         if not current_user.check_password(form.old_password.data):
@@ -92,8 +107,13 @@ def change_password():
     return render_template("auth/change_password.html", title="Change password", form=form)
 
 
-@auth.route("/user/forgot-password", methods=["GET", "POST"])
+@auth.get("/user/forgot-password")
 def forgot_password():
+    return render_template("auth/forgot_password.html", title="Forgot password", form=ForgotPasswordForm())
+
+
+@auth.post("/user/forgot-password")
+def forgot_password_submit():
     form = ForgotPasswordForm()
     if form.validate_on_submit():
         user = User.query.filter(func.lower(User.email) == form.email.data.strip().lower()).first()
@@ -109,11 +129,24 @@ def forgot_password():
     return render_template("auth/forgot_password.html", title="Forgot password", form=form)
 
 
-@auth.route("/user/reset-password/<token>", methods=["GET", "POST"])
-def reset_password(token):
+def _reset_user_or_redirect(token):
     user = load_reset_token(token)
     if user is None:
         flash("Your reset password token is invalid or has expired.", "error")
+    return user
+
+
+@auth.get("/user/reset-password/<token>")
+def reset_password(token):
+    if _reset_user_or_redirect(token) is None:
+        return redirect(url_for("user.forgot_password"))
+    return render_template("auth/reset_password.html", title="Reset password", form=ResetPasswordForm())
+
+
+@auth.post("/user/reset-password/<token>")
+def reset_password_submit(token):
+    user = _reset_user_or_redirect(token)
+    if user is None:
         return redirect(url_for("user.forgot_password"))
     form = ResetPasswordForm()
     if form.validate_on_submit():

@@ -37,13 +37,13 @@ def before_request():
             db.session.commit()
 
 
-@users.route("/account", methods=["GET", "POST"])
+@users.get("/account")
 @login_required
 def account():
     return redirect(url_for("users.adm_user", user_id=current_user.id))
 
 
-@users.route("/profile_pics/<filename>")
+@users.get("/profile_pics/<filename>")
 @login_required
 def profile_pic(filename):
     safe_name = secure_filename(filename)
@@ -61,16 +61,7 @@ def build_user_filter(query_text):
     return and_(*conditions)
 
 
-@users.route("/admin/users", methods=["GET", "POST"])
-@roles_required("admin")
-def adm_users():
-    page = request.args.get("page", 1, type=int)
-    qfilter = request.form.get("query")
-    if qfilter:
-        page = 1
-    else:
-        qfilter = request.args.get("filter")
-
+def _render_users(page, qfilter):
     query = User.query.order_by(User.last_name.asc())
     if qfilter:
         user_page = query.filter(build_user_filter(qfilter)).paginate(page=page, per_page=100, error_out=False)
@@ -84,16 +75,45 @@ def adm_users():
                            prev_url=prev_url, form=UserSearchForm())
 
 
-@users.route("/admin/user/<int:user_id>", methods=["GET", "POST"])
+@users.get("/admin/users")
+@roles_required("admin")
+def adm_users():
+    return _render_users(request.args.get("page", 1, type=int), request.args.get("filter"))
+
+
+@users.post("/admin/users")
+@roles_required("admin")
+def adm_users_search():
+    return _render_users(1, request.form.get("query") or request.args.get("filter"))
+
+
+def _user_form(user, all_groups):
+    form = UpdateAccountForm()
+    form.groups.choices = [(g.name, g.name) for g in all_groups]
+    form.user = user
+    return form
+
+
+def _render_user(user, all_groups, form):
+    return render_template("user_admin_page.html", title="Edit User", user=user, all_groups=all_groups, form=form)
+
+
+@users.get("/admin/user/<int:user_id>")
 @roles_required("admin")
 def adm_user(user_id):
     all_groups = Group.query.all()
     user = db.get_or_404(User, user_id)
+    form = _user_form(user, all_groups)
+    form.populate(user)
+    return _render_user(user, all_groups, form)
 
-    form = UpdateAccountForm()
-    form.groups.choices = [(g.name, g.name) for g in all_groups]
-    form.user = user
 
+@users.post("/admin/user/<int:user_id>")
+@roles_required("admin")
+def adm_user_update(user_id):
+    all_groups = Group.query.all()
+    user = db.get_or_404(User, user_id)
+    form = _user_form(user, all_groups)
     if form.validate_on_submit():
         try:
             form.fill_user(user)
@@ -104,28 +124,22 @@ def adm_user(user_id):
             db.session.commit()
             flash("User account has been updated!", "success")
             return redirect(url_for("users.adm_user", user_id=user.id))
-    elif request.method == "GET":
-        form.populate(user)
-
-    return render_template("user_admin_page.html", title="Edit User",
-                           user=user, all_groups=all_groups, form=form)
+    return _render_user(user, all_groups, form)
 
 
-@users.route("/api/users", methods=["GET"])
+@users.get("/api/users")
 @roles_required("admin")
 def api_users():
     return jsonify(users_schema.dump(User.query.all()))
 
 
-@users.route("/api/users/<int:user_id>", methods=["GET", "PUT"])
+@users.get("/api/users/<int:user_id>")
 @roles_required("admin")
 def api_user(user_id):
-    if request.method == "PUT":
-        return jsonify({"error": "Updating users through the API is not implemented"}), 501
     return jsonify(user_schema.dump(db.get_or_404(User, user_id)))
 
 
-@users.route("/api/users/<int:user_id>/notifications")
+@users.get("/api/users/<int:user_id>/notifications")
 @login_required
 def notifications(user_id):
     since = request.args.get("since", 0.0, type=float)
