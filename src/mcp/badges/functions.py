@@ -9,7 +9,7 @@ from werkzeug.utils import secure_filename
 
 from mcp import db
 from mcp.users.models import User
-from mcp.users.utils import profile_pics_dir
+from mcp.users.utils import picture_type, profile_pics_dir
 
 
 class BadgeTemplateMissing(FileNotFoundError):
@@ -22,7 +22,8 @@ def make_file_friendly_name(names):
 
 
 def encode_image(image):
-    return "data:image/png;base64," + base64.b64encode(image).decode("ascii")
+    mime = "image/jpeg" if picture_type(image) == "jpeg" else "image/png"
+    return f"data:{mime};base64," + base64.b64encode(image).decode("ascii")
 
 
 def list_badge_templates():

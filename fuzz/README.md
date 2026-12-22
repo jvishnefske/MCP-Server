@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `fuzz_client_protocol.py` | `mcp.clients.protocol` (door-client websocket frames) | only `ack` / `invalid` / `authorized` answers; the badge lookup only ever sees a validated client id and badge id; text and bytes give the same answer |
 | `fuzz_api_payloads.py` | `mcp.logs.schemas`, `mcp.wildapricot.schemas` (JSON bodies) | only `ValidationError` escapes; accepted data fits the database columns |
-| `fuzz_pictures.py` | `mcp.users.utils` (camera data URLs, uploaded pictures, Pillow re-encode) | only `InvalidPicture` escapes; anything accepted is a PNG/JPEG of at most 600 px |
+| `fuzz_pictures.py` | `mcp.users.utils` (camera data URLs, uploaded pictures, PNG/JPEG structural check and metadata strip) | only `InvalidPicture` escapes; anything accepted is a clean PNG/JPEG that normalises to itself |
 | `fuzz_redirect.py` | `mcp.auth.redirects.is_safe_redirect` | an accepted `next=` URL resolves, the way a browser reads it, to the same host |
 
 Seed inputs live in `corpus/<target>/`.

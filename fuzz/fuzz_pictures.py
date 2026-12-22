@@ -1,15 +1,26 @@
 """Fuzz camera data-URL decoding and picture normalisation (mcp.users.utils)."""
-import io
 import sys
 
 import atheris
 
 with atheris.instrument_imports():
-    from PIL import Image
-
     from mcp.users.utils import InvalidPicture, decode_data_url, normalise_picture
 
 PREFIXES = ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/gif;base64,", ""]
+JPEG_METADATA = {0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED, 0xEF, 0xFE}
+
+
+def check_output(out, extension, raw):
+    assert extension in (".png", ".jpg")
+    assert len(out) <= len(raw)
+    if extension == ".png":
+        assert out.startswith(b"\x89PNG\r\n\x1a\n")
+        assert out.endswith(b"IEND\xaeB`\x82")
+    else:
+        assert out.startswith(b"\xff\xd8")
+        assert out.endswith(b"\xff\xd9")
+    # Clean output is a fixed point: nothing left to strip, and still accepted.
+    assert normalise_picture(out) == (out, extension)
 
 
 def test_one_input(data):
@@ -29,11 +40,7 @@ def test_one_input(data):
         out, extension = normalise_picture(raw)
     except InvalidPicture:
         return
-    # Whatever came in, what is stored is a small, valid PNG or JPEG.
-    assert extension in (".png", ".jpg")
-    with Image.open(io.BytesIO(out)) as image:
-        assert image.format in ("PNG", "JPEG")
-        assert max(image.size) <= 600
+    check_output(out, extension, raw)
 
 
 def main():

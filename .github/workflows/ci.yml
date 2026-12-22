@@ -80,10 +80,7 @@ jobs:
           kill "$(cat "$RUNNER_TEMP/gunicorn.pid")"
 
       - name: Dependency audit (pip-audit)
-        # CVE-2026-137940 (Pillow ImageMath INT32_MIN / -1) has no fixed release yet. MCP never
-        # calls ImageMath and refuses every format but PNG/JPEG before decoding (see
-        # mcp/users/utils.py). Remove the ignore as soon as Dependabot brings a fixed Pillow.
-        run: pip-audit --strict --disable-pip -r /tmp/requirements.txt --ignore-vuln CVE-2026-137940
+        run: pip-audit --strict --disable-pip -r /tmp/requirements.txt
 
   container:
     runs-on: ubuntu-24.04
