@@ -83,10 +83,10 @@ def verify_for_client(client_id):
     return verify
 
 
-@sock.route("/clients/socket", bp=device_api)
-def client_socket(ws):
-    current_app.logger.info("Client socket opened for %s", g.client.name)
-    verify = verify_for_client(g.client.client_id)
+def serve_client_socket(ws, client):
+    """Answer one authenticated door client's frames until it goes idle or disconnects."""
+    current_app.logger.info("Client socket opened for %s", client.name)
+    verify = verify_for_client(client.client_id)
     try:
         while True:
             raw = ws.receive(timeout=SOCKET_IDLE_SECONDS)
@@ -96,5 +96,10 @@ def client_socket(ws):
                 break
             ws.send(current_app.json.dumps(handle_message(raw, verify, record_log)))
     except ConnectionClosed:
-        current_app.logger.info("Client socket closed by %s", g.client.name)
+        current_app.logger.info("Client socket closed by %s", client.name)
     current_app.logger.info("Client socket closed")
+
+
+@sock.route("/clients/socket", bp=device_api)
+def client_socket(ws):
+    serve_client_socket(ws, g.client)

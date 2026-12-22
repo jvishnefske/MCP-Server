@@ -1,14 +1,17 @@
 """Door-client API: token authentication, and CSRF protection kept on every browser view."""
 import base64
+import json
 
 import pytest
+from simple_websocket import ConnectionClosed
+from sqlalchemy.exc import IntegrityError
 
 from mcp import cli, create_app, db
 from mcp.clients.models import Client, api_token_digest
 from mcp.clients.protocol import bearer_token
 from mcp.device import DeviceDispatcher, is_device_path
 from mcp.device.auth import client_for_authorization
-from mcp.device.routes import record_log, verify_for_client
+from mcp.device.routes import record_log, serve_client_socket, verify_for_client
 from mcp.groups.models import Group
 from mcp.logs.models import Log
 from tests.conftest import TEST_PASSWORD, TestConfig, bearer, make_user
@@ -207,3 +210,67 @@ def test_cli_adds_client(app):
     for args in (["clients", "add", "Laser room", "13"], ["clients", "add", "Other", "12"],
                  ["clients", "add", "Other", "-1"]):
         assert runner.invoke(args=args).exit_code != 0
+
+
+class FakeSocket:
+    """Stands in for a websocket: hands out frames, records replies, then goes idle or drops."""
+
+    def __init__(self, frames, end=None):
+        self.frames = list(frames)
+        self.end = end
+        self.sent = []
+        self.closed = False
+
+    def receive(self, timeout=None):
+        assert timeout == 60
+        if self.frames:
+            return self.frames.pop(0)
+        if self.end is not None:
+            raise self.end
+        return None
+
+    def send(self, text):
+        self.sent.append(json.loads(text))
+
+    def close(self):
+        self.closed = True
+
+
+def _run_socket(app, door, frames, end=None):
+    socket = FakeSocket(frames, end)
+    with app.device_app.app_context():
+        serve_client_socket(socket, door)
+    return socket
+
+
+def test_socket_session_logs_verifies_and_closes_when_idle(app):
+    door, _token = _client()
+    frames = ['{"message": "start"}',
+              '{"message": "log", "entry": {"log_level": "INFO", "log_type": "Client", "event_type": "Boot"}}',
+              '{"message": "verify", "client_id": 8, "nfc_id": "AB12"}',
+              "not json"]
+    socket = _run_socket(app, door, frames)
+    assert socket.sent == [{"message": "ack"}, {"message": "ack"}, {"authorized": "false"},
+                           {"error": "invalid message"}]
+    assert socket.closed
+    assert [log.event_type for log in Log.query.order_by(Log.id)] == ["Boot"]
+
+
+def test_socket_session_ends_quietly_when_the_client_drops(app):
+    door, _token = _client()
+    socket = _run_socket(app, door, ['{"message": "heartbeat"}'], end=ConnectionClosed(1006, "gone"))
+    assert socket.sent == [{"message": "ack"}]
+    assert not socket.closed
+
+
+def test_log_entry_refused_by_the_database_is_rolled_back(app, monkeypatch):
+    _client()
+
+    def refuse():
+        raise IntegrityError("INSERT", {}, Exception("foreign key"))
+
+    monkeypatch.setattr(db.session, "commit", refuse)
+    assert record_log({"log_level": "INFO", "log_type": "Client", "event_type": "Boot",
+                       "source_user_id": 999}) is False
+    monkeypatch.undo()
+    assert Log.query.count() == 0
