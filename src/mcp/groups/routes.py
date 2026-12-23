@@ -1,128 +1,109 @@
-from flask import render_template, url_for, flash, redirect, request, Blueprint
-from flask_user import (roles_required, login_required, current_user)
-from datetime import datetime
-from marshmallow import pprint
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 
 from mcp import db
-from mcp.users.models import User
-from mcp.groups.models import Group, group_schema, groups_schema
+from mcp.auth import roles_required
 from mcp.groups.forms import EditGroup
-
-from mcp.config import Config
+from mcp.groups.models import Group, group_schema, groups_schema
 from mcp.logs.routes import create_log
 
-groups = Blueprint('groups', __name__, template_folder='templates')
+groups = Blueprint("groups", __name__, template_folder="templates")
+
+GROUPS_ENDPOINT = "groups.adm_groups"
+GROUP_TEMPLATE = "group_admin_page.html"
+CREATE_GROUP = "Create Group"
 
 
-@groups.route("/admin/groups", methods=['GET', 'POST'])
+@groups.get("/admin/groups")
 @roles_required("admin")
 def adm_groups():
-    page = request.args.get('page', 1, type=int)
-    groups = Group.query.order_by(Group.name.asc()).paginate(page, 10, False)
-    next_url = url_for('groups.adm_groups', page=groups.next_num) \
-        if groups.has_next else None
-    prev_url = url_for('groups.adm_groups', page=groups.prev_num) \
-        if groups.has_prev else None
-    return render_template('groups_admin_page.html', title="Groups",
-                           groups=groups.items, page=page, next_url=next_url,
+    page = request.args.get("page", 1, type=int)
+    group_page = Group.query.order_by(Group.name.asc()).paginate(page=page, per_page=10, error_out=False)
+    next_url = url_for(GROUPS_ENDPOINT, page=group_page.next_num) if group_page.has_next else None
+    prev_url = url_for(GROUPS_ENDPOINT, page=group_page.prev_num) if group_page.has_prev else None
+    return render_template("groups_admin_page.html", title="Groups",
+                           groups=group_page.items, page=page, next_url=next_url,
                            prev_url=prev_url)
 
 
-@groups.route("/admin/group/<group_id>", methods=['GET', 'POST'])
+def _render_group(group, form):
+    return render_template(GROUP_TEMPLATE, title="Edit Group", group=group, form=form)
+
+
+@groups.get("/admin/group/<int:group_id>")
 @roles_required("admin")
 def adm_group(group_id):
-    form = EditGroup()
-    group = Group.query.get(group_id)
+    group = db.get_or_404(Group, group_id)
+    form = EditGroup(obj=group)
     form.group = group
-    if form.validate_on_submit():
-        group.name = form.name.data
-        group.description = form.description.data
+    return _render_group(group, form)
 
-        db.session.commit()
-        flash('Group has been updated!', 'success')
-        return redirect(url_for('groups.adm_group', title="Edit Group",
-                                group_id=group.id))
-    elif request.method == 'GET':
-        form.name.data = group.name
-        form.description.data = group.description
 
-    return render_template('group_admin_page.html', title="Edit Group",
-                           group=group, form=form)
+@groups.post("/admin/group/<int:group_id>")
+@roles_required("admin")
+def adm_group_update(group_id):
+    group = db.get_or_404(Group, group_id)
+    form = EditGroup()
+    form.group = group
+    if not form.validate_on_submit():
+        return _render_group(group, form)
+    group.name = form.name.data
+    group.description = form.description.data
+    db.session.commit()
+    flash("Group has been updated!", "success")
+    return redirect(url_for("groups.adm_group", group_id=group.id))
 
 
 def create_group(name, description=None):
-    group = Group()
-    group.name = name
-    group.description = description
-
+    group = Group(name=name, description=description)
     db.session.add(group)
     db.session.commit()
-    create_log('INFO', 'Admin', 'Create Group', f"Created group '{group.name}'")
-
+    create_log("INFO", "Admin", CREATE_GROUP, f"Created group '{group.name}'")
     return group
 
 
-def delete_group(group_id):
-    group = Group.query.get(group_id)
-
+def delete_group(group):
+    name = group.name
     db.session.delete(group)
     db.session.commit()
-    create_log('INFO', 'Admin', 'Delete Group', f"Created group '{group.name}'")
+    create_log("INFO", "Admin", "Delete Group", f"Deleted group '{name}'")
 
-    return True
 
 def get_groups():
     return Group.query.all()
 
 
-
-@groups.route("/admin/group/new", methods=['GET', 'POST'])
+@groups.get("/admin/group/new")
 @roles_required("admin")
 def adm_new_group():
+    return render_template(GROUP_TEMPLATE, title=CREATE_GROUP, group=None, form=EditGroup())
+
+
+@groups.post("/admin/group/new")
+@roles_required("admin")
+def adm_new_group_create():
     form = EditGroup()
-
-    if form.validate_on_submit():
-        group = create_group(form.name.data, form.description.data)
-        flash('Group has been created!', 'success')
-
-        create_log('INFO', 'Admin', 'Create Group', f"Created group '{group.name}'")
-
-        return redirect(url_for('groups.adm_group', title="Edit Group",
-                                group_id=group.id))
-                                
-    elif request.method == 'GET':
-        return render_template('group_admin_page.html', title="Create Group",
-                            group=None, form=form)
+    if not form.validate_on_submit():
+        return render_template(GROUP_TEMPLATE, title=CREATE_GROUP, group=None, form=form)
+    group = create_group(form.name.data, form.description.data)
+    flash("Group has been created!", "success")
+    return redirect(url_for("groups.adm_group", group_id=group.id))
 
 
-@groups.route("/admin/group/delete/<group_id>", methods=['GET'])
+@groups.post("/admin/group/delete/<int:group_id>")
 @roles_required("admin")
 def adm_rm_group(group_id):
-    delete_group(group_id)
-    flash('Group has been deleted!', 'success')
-
-    create_log('INFO', 'Admin', 'Delete Group', f"Deleted group '{group.name}'")
-
-
-    return(redirect(url_for('groups.adm_groups')))
+    delete_group(db.get_or_404(Group, group_id))
+    flash("Group has been deleted!", "success")
+    return redirect(url_for(GROUPS_ENDPOINT))
 
 
-@groups.route("/api/groups", methods=['GET'])
-@login_required
+@groups.get("/api/groups")
+@roles_required("admin")
 def api_groups():
-    if request.method == 'GET':
-        groups = Group.query.all()
-        return groups_schema.dumps(groups)
+    return jsonify(groups_schema.dump(Group.query.all()))
 
 
-@groups.route("/api/groups/<group_id>", methods=['GET', 'PUT'])
-@login_required
+@groups.get("/api/groups/<int:group_id>")
+@roles_required("admin")
 def api_group(group_id):
-    if request.method == 'GET':
-        group = Group.query.get(group_id)
-        return group_schema.dumps(group)
-
-    elif request.method == 'PUT':
-        group = group_schema.load(request.data)
-        pprint(group)
-        return "Sorry, this endpoint isn't finished yet"
+    return jsonify(group_schema.dump(db.get_or_404(Group, group_id)))

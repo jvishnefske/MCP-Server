@@ -1,9 +1,15 @@
+from datetime import UTC, datetime
+
 import redis
 import rq
-
 from flask import current_app
 
 from mcp import db
+
+
+def utcnow():
+    """Naive UTC timestamp, matching how the existing DateTime columns are stored."""
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class BaseModel(db.Model):

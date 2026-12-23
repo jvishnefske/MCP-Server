@@ -2,7 +2,7 @@
 {% block content %}
   <div class="content-section">
     {% include '_render_form.html' %}
-    <legend class="border-bottom mb-4">Group Members</legend>
+    <h2 class="h4 font-weight-normal border-bottom mb-4">Group Members</h2>
     {% for user in group.users%}
     <a class="btn btn-secondary btn-sm my-1" href="{{ url_for('users.adm_user', user_id=user.id) }}">
      {{ user.last_name }}, {{ user.first_name }}
@@ -10,9 +10,10 @@
     {% endfor %}
     {% if group.id %}
       <div>
-        <a href="{{ url_for('groups.adm_rm_group', group_id=group.id ) }}" class="btn btn-sm btn-danger m-1">
-          Delete Group
-        </a>
+        <form method="POST" action="{{ url_for('groups.adm_rm_group', group_id=group.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-sm btn-danger m-1">Delete Group</button>
+        </form>
       </div>
     {% endif %}
   </div>

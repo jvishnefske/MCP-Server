@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_DATABASE: mcp
+          MARIADB_USER: mcp
+          # Throwaway database that only lives for this job.
+          MARIADB_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          MARIADB_RANDOM_ROOT_PASSWORD: "1"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pipenv
+
+      - name: Install locked dependencies
+        run: |
+          python -m pip install --only-binary ':all:' "pipenv==2026.14.3"
+          pipenv requirements --hash > /tmp/requirements.txt
+          pipenv requirements --dev-only --hash > /tmp/requirements-dev.txt
+          python -m pip install --only-binary ':all:' --require-hashes -r /tmp/requirements.txt -r /tmp/requirements-dev.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Security lint (bandit)
+        run: |
+          bandit -c pyproject.toml -r src/mcp migrations
+          bandit -c pyproject.toml -r src/tests fuzz -s B101
+
+      - name: Tests
+        run: pytest --cov=mcp --cov-report=xml --cov-report=term
+
+      - name: Import and start smoke test
+        env:
+          DB_PASS: ${{ github.run_id }}-${{ github.run_attempt }}
+          MCP_DATA_DIR: ${{ runner.temp }}/mcp-data
+          MCP_SECURE_COOKIES: "false"
+        working-directory: src
+        run: |
+          MCP_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          MCP_ADMIN_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(16))')"
+          MCP_DATABASE_URL="mysql+pymysql://mcp:${DB_PASS}@127.0.0.1:3306/mcp"
+          export MCP_SECRET_KEY MCP_ADMIN_PASSWORD MCP_DATABASE_URL
+          flask --app run setup migrate
+          flask --app run db check
+          flask --app run setup default
+          gunicorn --bind 127.0.0.1:8000 --worker-class gthread --threads 4 --daemon --pid "$RUNNER_TEMP/gunicorn.pid" run:app
+          for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -o /dev/null http://127.0.0.1:8000/login && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8000/login > /dev/null
+          DOOR_TOKEN="$(flask --app run clients add "CI door" 1 | tail -n 1)"
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/clients/1/verify/ABC)" = 401
+          curl -fsS -H "Authorization: Bearer ${DOOR_TOKEN}" http://127.0.0.1:8000/api/clients/1/verify/ABC
+          # The device app is GET-only with CSRF on: a POST with a valid token is still refused.
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${DOOR_TOKEN}" \
+            http://127.0.0.1:8000/api/clients/1/verify/ABC)" = 405
+          DOOR_TOKEN="$DOOR_TOKEN" python ../ci/socket_smoke.py ws://127.0.0.1:8000/clients/socket
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -d 'username=x' http://127.0.0.1:8000/login)" = 400
+          kill "$(cat "$RUNNER_TEMP/gunicorn.pid")"
+
+      - name: Dependency audit (pip-audit)
+        run: pip-audit --strict --disable-pip -r /tmp/requirements.txt
+
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build image
+        run: docker build --tag mcp-server:ci .
+      - name: Image starts as non-root and imports the app
+        run: |
+          test "$(docker run --rm --entrypoint id mcp-server:ci -u)" = "10001"
+          docker run --rm -e MCP_SECRET_KEY="$(openssl rand -hex 32)" -e MCP_DATABASE_URL=sqlite:////tmp/x.db \
+            --entrypoint python mcp-server:ci -c "import run; print(run.app.name)"
+
+  deploy-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck -s sh deploy/pull.sh ci/test-pull.sh
+      - name: pull.sh end to end with stub tools
+        run: sh ci/test-pull.sh "$PWD" MCP-Server ghcr.io/jvishnefske/mcp-server
+      - name: Quadlet units parse
+        run: |
+          python3 -m json.tool deploy/policy.json > /dev/null
+          QUADLET_UNIT_DIRS="$PWD/deploy" /usr/libexec/podman/quadlet -dryrun > /dev/null

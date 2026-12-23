@@ -1,0 +1,29 @@
+[Unit]
+Description=MakeICT Makerspace Control Program (door access web/API)
+Wants=network-online.target MCP-Server-redis.service
+After=network-online.target MCP-Server-redis.service MCP-Server-migrate.service
+Requires=MCP-Server-migrate.service
+
+[Container]
+ContainerName=mcp-server
+Image=ghcr.io/jvishnefske/mcp-server:main
+AutoUpdate=registry
+Network=makeict.network
+# A TLS reverse proxy on the host forwards to this port.
+PublishPort=127.0.0.1:8000:8000
+EnvironmentFile=/etc/makeict/MCP-Server.env
+Volume=mcp-server-data:/var/lib/mcp:U,Z
+UserNS=auto
+User=10001
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+HealthCmd=python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/login', timeout=5)"
+HealthInterval=60s
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

@@ -1,6 +1,6 @@
-from datetime import datetime
+import contextlib
 
-from flask import current_app
+from marshmallow import fields
 
 from mcp import db, ma
 from mcp.main.models import BaseModel
@@ -40,29 +40,16 @@ class Group(BaseModel):
         """
         remove a user from the group.
         """
-        try:
+        with contextlib.suppress(ValueError):
             self.users.remove(user)
-        except ValueError:
-            pass
 
 
 # Schema for API JSON serialization
 class GroupSchema(ma.Schema):
-    class Meta:
-        fields = ('id', 'name', 'description')
+    id = fields.Integer()
+    name = fields.String()
+    description = fields.String()
 
 
 group_schema = GroupSchema()
 groups_schema = GroupSchema(many=True)
-
-
-# class GroupUsers(db.Model):
-#     """
-#     Links groups to users.
-#     """
-#     __tablename__ = 'group_users'
-#     id = db.Column(db.Integer(), primary_key=True)
-#     user_id = db.Column(db.Integer(), db.ForeignKey('user.id',
-#                                                     ondelete='CASCADE'))
-#     group_id = db.Column(db.Integer(), db.ForeignKey('groups.id',
-#                                                      ondelete='CASCADE'))

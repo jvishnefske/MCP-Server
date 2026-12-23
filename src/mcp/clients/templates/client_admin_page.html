@@ -4,9 +4,16 @@
     {% include '_render_form.html' %}
     {% if client.id %}
       <div>
-        <a href="{{ url_for('clients.adm_rm_client', client_id=client.id ) }}" class="btn btn-sm btn-danger m-1">
-          Delete Client
-        </a>
+        <form method="POST" action="{{ url_for('clients.adm_rm_client', client_id=client.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-sm btn-danger m-1">Delete Client</button>
+        </form>
+        <form method="POST" action="{{ url_for('clients.adm_client_token', client_id=client.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-sm btn-outline-secondary m-1">
+            {% if client.api_token_digest %}Replace API token{% else %}Issue API token{% endif %}
+          </button>
+        </form>
       </div>
     {% endif %}
   </div>

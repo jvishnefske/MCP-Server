@@ -5,10 +5,9 @@ Revises: a9921423eb12
 Create Date: 2021-04-13 21:11:43.755107
 
 """
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 from sqlalchemy.dialects.mysql import DOUBLE
-
 
 # revision identifiers, used by Alembic.
 revision = 'db7140d7542c'

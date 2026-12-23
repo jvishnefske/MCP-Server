@@ -1,0 +1,18 @@
+{% extends "layout.html" %}
+{% from "auth/_macros.html" import render_field, render_submit_field %}
+{% block main %}
+<div class="content-section">
+  <h1>Sign in</h1>
+  <form action="" method="POST" class="form">
+    {{ form.hidden_tag() }}
+    {{ render_field(form.username, autocomplete='username') }}
+    {{ render_field(form.password, autocomplete='current-password') }}
+    <div class="form-check mb-3">
+      {{ form.remember_me(class_='form-check-input') }}
+      <label class="form-check-label" for="{{ form.remember_me.id }}">{{ form.remember_me.label.text }}</label>
+    </div>
+    {{ render_submit_field(form.submit) }}
+    <a class="ml-3" href="{{ url_for('user.forgot_password') }}">Forgot your password?</a>
+  </form>
+</div>
+{% endblock %}

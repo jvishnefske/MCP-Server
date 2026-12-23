@@ -1,10 +1,7 @@
-from datetime import datetime
-import enum, logging
-
 from flask import current_app
+from marshmallow import fields
 
 from mcp import db, ma
-from mcp.config import Config, settings
 from mcp.main.models import BaseModel
 
 
@@ -19,9 +16,8 @@ class WildapricotUser(BaseModel):
     last_sync_time = db.Column(db.DateTime, nullable=True)
 
     def url(self):
-        sub = settings.get('wildapricot', 'subdomain')
-        url = f"https://{sub}.wildapricot.org/admin/contacts/details/?contactId={self.wildapricot_user_id}"
-        return url
+        sub = current_app.config["WA_SUBDOMAIN"]
+        return f"https://{sub}.wildapricot.org/admin/contacts/details/?contactId={self.wildapricot_user_id}"
 
 class WildapricotGroup(BaseModel):
     """
@@ -34,12 +30,13 @@ class WildapricotGroup(BaseModel):
 
 # Schema for API JSON serialization
 class WildapricotUserSchema(ma.Schema):
-    class Meta:
-        fields = ('wildapricot_user_id', 'mcp_user_id')
-        
+    wildapricot_user_id = fields.Integer()
+    mcp_user_id = fields.Integer()
+
+
 class WildapricotGroupSchema(ma.Schema):
-    class Meta:
-        fields = ('wildapricot_group_id', 'mcp_group_id')
+    wildapricot_group_id = fields.Integer()
+    mcp_group_id = fields.Integer()
 
 
 wildapricot_user_schema = WildapricotUserSchema()
