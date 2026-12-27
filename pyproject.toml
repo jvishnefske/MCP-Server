@@ -15,6 +15,11 @@ select = ["E", "F", "W", "B", "S", "I", "UP", "DTZ", "C4", "SIM", "PIE", "RET"]
 # pytest's assert statement is how tests check results.
 "src/tests/**" = ["S101"]
 "fuzz/**" = ["S101"]
+"tests_integration/**" = ["S101"]
 
 [tool.bandit]
 exclude_dirs = ["src/mcp/wildapricot/wildapricot_api"]
+
+[tool.coverage.run]
+# Repo-relative file names in coverage.xml, so SonarCloud matches them to its sources.
+relative_files = true

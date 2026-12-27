@@ -53,9 +53,11 @@ Background jobs need Redis (`MCP_REDIS_URL`) and a worker: `rq worker mcp-tasks`
 
 ## CI/CD
 
-- `ci.yml`: ruff, bandit, pytest (with a MariaDB service for a migration + start smoke test),
+- `ci.yml`: ruff, bandit, pytest, the migration tests in `tests_integration` (up, down to base and up
+  again on the MariaDB service, then a migrate + start smoke test),
   pip-audit, container build, deploy bundle checks.
 - `fuzz.yml`: fuzz targets, 60 s per target on PRs, 10 min daily.
 - `publish.yml`: on pushes to `master` (the default branch), builds and signs `ghcr.io/jvishnefske/mcp-server` and publishes
   `deploy/` as the signed OCI artifact `ghcr.io/jvishnefske/mcp-server-deploy`.
-- SonarCloud automatic analysis reads `.sonarcloud.properties`.
+- `sonar.yml`: the unit and migration tests with coverage, then the SonarCloud scan (settings in
+  `sonar-project.properties`; needs the `SONAR_TOKEN` secret).

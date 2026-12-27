@@ -54,10 +54,15 @@ jobs:
       - name: Security lint (bandit)
         run: |
           bandit -c pyproject.toml -r src/mcp migrations
-          bandit -c pyproject.toml -r src/tests fuzz -s B101
+          bandit -c pyproject.toml -r src/tests tests_integration fuzz -s B101
 
       - name: Tests
         run: pytest --cov=mcp --cov-report=xml --cov-report=term
+
+      - name: Migration tests (MariaDB)
+        env:
+          DB_PASS: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: MCP_TEST_DATABASE_URL="mysql+pymysql://mcp:${DB_PASS}@127.0.0.1:3306/mcp" pytest tests_integration
 
       - name: Import and start smoke test
         env:
