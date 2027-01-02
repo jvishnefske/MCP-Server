@@ -1,5 +1,6 @@
 """Door-client API: token authentication, and CSRF protection kept on every browser view."""
 import base64
+import hashlib
 import json
 
 import pytest
@@ -7,7 +8,7 @@ from simple_websocket import ConnectionClosed
 from sqlalchemy.exc import IntegrityError
 
 from mcp import cli, create_app, db
-from mcp.clients.models import Client, api_token_digest
+from mcp.clients.models import API_TOKEN_SALT, API_TOKEN_SCRYPT, Client, api_token_digest
 from mcp.clients.protocol import bearer_token
 from mcp.device import DeviceDispatcher, is_device_path
 from mcp.device.auth import client_for_authorization
@@ -57,6 +58,14 @@ def test_bearer_token_parsing():
     for bad in (None, 7, "", VALID_TOKEN, f"Basic {VALID_TOKEN}", f"bearer {VALID_TOKEN}", "Bearer short",
                 "Bearer " + "A" * 129, f"Bearer {VALID_TOKEN[:-1]}!", f"Bearer {VALID_TOKEN} x"):
         assert bearer_token(bad) is None
+
+
+def test_token_digest_is_a_stable_scrypt_digest():
+    digest = api_token_digest(VALID_TOKEN)
+    assert digest == api_token_digest(VALID_TOKEN)
+    assert len(digest) == 64 and all(ch in "0123456789abcdef" for ch in digest)
+    assert digest == hashlib.scrypt(VALID_TOKEN.encode("ascii"), salt=API_TOKEN_SALT, **API_TOKEN_SCRYPT).hex()
+    assert digest != api_token_digest(VALID_TOKEN[:-1] + "B")
 
 
 def test_issued_tokens_are_unique_and_stored_as_digest(app):

@@ -3,7 +3,7 @@ import secrets
 import pytest
 
 from mcp import db, mail
-from mcp.auth.redirects import is_safe_redirect
+from mcp.auth.redirects import is_safe_redirect, safe_redirect_path
 from mcp.auth.routes import load_reset_token, make_reset_token
 from mcp.users.models import User
 from tests.conftest import TEST_PASSWORD, make_user
@@ -23,6 +23,14 @@ def test_safe_redirects(target):
                                     "/" + "a" * 3000, 42])
 def test_unsafe_redirects(target):
     assert not is_safe_redirect(target)
+    assert safe_redirect_path(target) is None
+
+
+@pytest.mark.parametrize("target, expected", [("/admin", "/admin"), ("/admin/users?page=2", "/admin/users?page=2"),
+                                              ("/a/b#frag", "/a/b#frag"), ("/a?q=1#top", "/a?q=1#top"),
+                                              ("/", "/"), ("/a?", "/a")])
+def test_safe_redirect_path_rebuilds_local_path(target, expected):
+    assert safe_redirect_path(target) == expected
 
 
 def test_login_with_username_and_email(app, client):

@@ -55,8 +55,9 @@ def fuzz_one_input(data):
         else:
             schema = pull_request_schema if which == 1 else push_request_schema
             _check_rpc(parse_rpc_payload(schema, payload))
-    except ValidationError:
-        pass
+    except ValidationError as err:
+        # A rejected payload must say why: the API returns these messages to the client (HTTP 422).
+        assert err.messages, (payload, err)
 
 
 def main():

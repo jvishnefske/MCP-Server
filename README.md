@@ -26,7 +26,8 @@ kept in the repository.
 
 Door clients authenticate every request, the websocket handshake included, with their own API
 token: `Authorization: Bearer <token>`. A token only works for its own client id. The server
-stores a SHA-256 digest of each token, never the token. Issue one with
+stores an scrypt digest of each token, never the token (tokens issued while it stored SHA-256
+digests no longer match and must be issued again). Issue one with
 `flask --app run clients add "<name>" <client_id>` (registers the client and prints its token),
 `flask --app run clients issue-token <client_id>`, or the "Issue API token" button on the
 client's admin page; issuing a new token revokes the old one. Store it in the client's NVS

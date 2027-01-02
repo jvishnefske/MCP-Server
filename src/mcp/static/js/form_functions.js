@@ -1,7 +1,11 @@
+// The field this script serves, from the data-field-id attribute of the <script> tag that loads it
+// (_render_form.html), so no template value is ever written into JavaScript source.
+const fileFieldId = document.currentScript.dataset.fieldId;
 const file_field = {
-  fieldId: "{{ field.id }}",
-  filenameField: document.getElementById("{{ field.id }}" + '_fn'),
-  originalFilename: "{{ filename }}",
+  fieldId: fileFieldId,
+  filenameField: document.getElementById(fileFieldId + '_fn'),
+  // Read back as text from the label the template rendered, so it is never parsed as HTML.
+  originalFilename: (document.getElementById(fileFieldId + '_fn') || {}).textContent || "",
   video: document.getElementById("videoElement"),
   frontCamera: false,
   cameraCount: 0,
@@ -36,7 +40,7 @@ function setupCrosshair(ff) {
   ff.crosshairCanvas.height = ff.video.videoHeight;
   ff.x = (ff.video.videoWidth - ff.crop_width) * 0.5;
   ff.y = (ff.video.videoHeight - ff.crop_height) * 0.5;
-  aspectRatio = ff.video.videoWidth/ff.video.videoHeight;
+  const aspectRatio = ff.video.videoWidth/ff.video.videoHeight;
 
   // Adjust video and crosshair containers based on video dimensions
   console.log("aspectRatio: ", aspectRatio);
@@ -61,7 +65,7 @@ function setupCrosshair(ff) {
   }
 
   // Draw alignment crosshair
-  console.log(ff.x, ff.y, ff.crop_width, ff.crop_height)
+  console.log(ff.x, ff.y, ff.crop_width, ff.crop_height);
   crosshairContext.strokeStyle = 'rgba(0, 255, 0, 0.5)';
   crosshairContext.lineWidth = 10;
   crosshairContext.beginPath();
@@ -91,7 +95,7 @@ function saveResult(ff) {
   var camDataField = document.getElementById("camera_data");
   camDataField.value = dataURL;
 
-  ff.filenameField.innerHTML = "camera_snapshot.png";
+  ff.filenameField.textContent = "camera_snapshot.png";
   ff.photoSaved = true;
   // console.log(camDataField.value);
 }
@@ -104,7 +108,7 @@ function showCamera(ff) {
   ff.retakeButton.hidden = true;
   var camDataField = document.getElementById("camera_data");
   camDataField.value = null;
-  ff.filenameField.innerHTML = ff.originalFilename;
+  ff.filenameField.textContent = ff.originalFilename;
   ff.photoSaved = false;
 }
 
@@ -233,10 +237,10 @@ $('#cameraModal').on('hidden.bs.modal', function () {
 });
 
 function setFilename(filename) {
-  document.getElementById(file_field.fieldId + '_fn').innerHTML = filename;
+  document.getElementById(file_field.fieldId + '_fn').textContent = filename;
 }
 
 function syncFilename(fileFieldId) {
   var doc = document.getElementById(fileFieldId).files[0].name;
-  document.getElementById(fileFieldId + '_fn').innerHTML = doc;
+  document.getElementById(fileFieldId + '_fn').textContent = doc;
 }
