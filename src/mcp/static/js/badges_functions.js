@@ -66,7 +66,7 @@ function printBadgeSVG(svg) {
 async function scanBadge(resultFieldId) {
     console.log("User clicked scan button");
     console.log(resultFieldId);
-    resultField = document.getElementById(resultFieldId);
+    const resultField = document.getElementById(resultFieldId);
     resultField.value = "<< Scan Badge Now >>";
 
     try {

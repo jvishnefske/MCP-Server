@@ -7,13 +7,21 @@ from mcp.main.models import BaseModel
 
 API_TOKEN_BYTES = 32
 
+# scrypt settings for the stored token digest. The digest must be the same every time a token is
+# presented, so that a client can be looked up by it, hence one fixed salt for all tokens; the
+# tokens themselves are 256-bit random values. N=2**14, r=8 costs about 16 MiB and a few tens of
+# milliseconds per request.
+API_TOKEN_SALT = b"mcp-client-api-token-v2"
+API_TOKEN_SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32}
+
 
 def api_token_digest(token):
-    """Digest under which a client API token is stored and looked up.
+    """Digest under which a client API token is stored and looked up (64 hex characters).
 
-    Tokens are 256-bit random values, so a plain SHA-256 is enough: there is nothing to brute-force.
+    A memory-hard key derivation function (scrypt), not a plain hash, so that a leaked table of
+    digests cannot be tested against guesses at speed.
     """
-    return hashlib.sha256(token.encode("ascii")).hexdigest()
+    return hashlib.scrypt(token.encode("ascii"), salt=API_TOKEN_SALT, **API_TOKEN_SCRYPT).hex()
 
 
 group_client = db.Table(
@@ -33,7 +41,7 @@ class Client(BaseModel):
     client_id = db.Column(db.Integer, unique=True)
     name = db.Column(db.String(32), unique=True, nullable=False)
     description = db.Column(db.String(500), nullable=True)
-    # SHA-256 of the client's API token. The token itself is shown once when issued and never stored.
+    # scrypt digest of the client's API token. The token itself is shown once when issued and never stored.
     api_token_digest = db.Column(db.String(64), unique=True, nullable=True)
 
     # Relationships

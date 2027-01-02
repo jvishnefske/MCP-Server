@@ -7,7 +7,7 @@ from sqlalchemy import func, or_
 from mcp import db, mail
 from mcp.auth import current_user, login_required
 from mcp.auth.forms import ChangePasswordForm, ForgotPasswordForm, LoginForm, ResetPasswordForm
-from mcp.auth.redirects import is_safe_redirect
+from mcp.auth.redirects import safe_redirect_path
 from mcp.users.models import User
 
 auth = Blueprint("user", __name__, template_folder="templates")
@@ -63,8 +63,7 @@ def login_submit():
         user = _find_user(form.username.data)
         if user is not None and user.check_password(form.password.data) \
                 and login_user(user, remember=form.remember_me.data):
-            target = request.args.get("next")
-            return redirect(target if is_safe_redirect(target) else url_for(HOME_ENDPOINT))
+            return redirect(safe_redirect_path(request.args.get("next")) or url_for(HOME_ENDPOINT))
         flash("Incorrect username/email and/or password.", "error")
     return _render_login(form)
 
